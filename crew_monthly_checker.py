@@ -1,5 +1,6 @@
 # ==========================================
 # crew_monthly_checker.py
+# 버전: v3.16 (2026-12-02) — 부기장 본인 기준 기장 등급 제한(foLimit side=fo) 지원
 # 버전: v3.15 (2026-11-18) — 등급 강제를 한 사람에 기간별 여러 건 지정 가능(예: C → A 순차 적용)
 # 버전: v3.14 (2026-11-18) — 기간 한정 부기장 등급 제한(foLimit) 지원
 # 버전: v3.13 (2026-10-17) — 사내심사관(dlcp)/교관(flti) 명단 최신화, 노선심사관(cp)은 dlcp로 통합
@@ -62,8 +63,8 @@ HEADLESS = False
 # 콘솔 배너(main() 상단)가 이 두 값을 그대로 출력한다.
 # 버전을 올릴 때 파일 맨 위 changelog 주석뿐 아니라 여기도 같이 바꿔야
 # 배너에 날짜가 안 밀린다 (v3.8 이전엔 배너 날짜가 하드코딩돼 있어 밀렸던 문제 수정).
-VERSION = 'v3.15'
-UPDATED = '2026-11-18'
+VERSION = 'v3.16'
+UPDATED = '2026-12-02'
 # ==========================================
 # 편조점검 규칙 로딩
 # 규칙(공항등급/세이프티명단/1000시간명단/등급강제)은 GitHub의 rules.json
@@ -151,7 +152,11 @@ def ov_active(ov, d):
 
 def fo_limit_on(name, rule):
     sd = _current_schedule_date or datetime.now().strftime('%Y-%m-%d')
-    return any(e.get('name') == name and e.get('rule') == rule and ov_active(e, sd) for e in CFG["foLimit"])
+    return any(e.get('name') == name and e.get('rule') == rule and e.get('side') != 'fo' and ov_active(e, sd) for e in CFG["foLimit"])
+
+def cap_limit_on(fo_name):
+    sd = _current_schedule_date or datetime.now().strftime('%Y-%m-%d')
+    return any(e.get('name') == fo_name and e.get('side') == 'fo' and ov_active(e, sd) for e in CFG["foLimit"])
 
 def ov_for(n, sd):
     # 한 사람에 기간별 여러 건 지정 가능: 값이 dict 1개 또는 list. 해당 날짜에 유효한 것을 반환
@@ -531,6 +536,8 @@ def check(blocks, sp_ban, sp_ok):
                 if cap_n in CFG['foAonly'] or fo_limit_on(cap_n, 'A'):
                     if grp_fo_eff != 'A':
                         internalV.append({'type':'내부위반','detail':f'{cap_n} FO제한위반','fl':flt['fl'],'pair':grp_fo,'ap':'','dom':grp_dom})
+                if grp_fo_n and cap_g == 'C' and cap_limit_on(grp_fo_n):
+                    internalV.append({'type':'내부위반','detail':f'{grp_fo_n} 기장제한위반(B 이상 기장과 편조)','fl':flt['fl'],'pair':b['cap'],'ap':'','dom':grp_dom})
                 if cap_n in CFG['foABonly'] or fo_limit_on(cap_n, 'AB'):
                     if grp_fo_eff not in ('A', 'B'):
                         internalV.append({'type':'내부위반','detail':f'{cap_n} FO제한위반','fl':flt['fl'],'pair':grp_fo,'ap':'','dom':grp_dom})

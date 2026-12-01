@@ -62,8 +62,8 @@
   if(!rows.length){alert('편조 데이터를 찾을 수 없습니다.');return;}
   var raw=rows;
   var dm=location.href.match(/d=(\d{4}-\d{2}-\d{2})/);
-  var VERSION='v46';
-  var UPDATED='2026-11-18';
+  var VERSION='v47';
+  var UPDATED='2026-12-02';
   var date=dm?dm[1].replace(/-/g,'/'):'날짜미상';
   var ym=dm?dm[1].slice(0,7):'';
   var scheduleDate=dm?dm[1]:new Date().toISOString().slice(0,10);
@@ -86,7 +86,8 @@
     hr1000:new Set(RULES.hr1000),
     captainTrainee:new Set(RULES.captainTrainee||[])
   };
-  (RULES.foLimit||[]).forEach(function(e){if(ovActive(e,scheduleDate))(e.rule==='A'?CFG.foAonly:CFG.foABonly).add(e.name);});
+  CFG.capABfo=new Set();
+  (RULES.foLimit||[]).forEach(function(e){if(!ovActive(e,scheduleDate))return;if(e.side==='fo')CFG.capABfo.add(e.name);else(e.rule==='A'?CFG.foAonly:CFG.foABonly).add(e.name);});
   var SP_BY_MONTH=RULES.safetyByMonth;
   var _mk=Object.keys(SP_BY_MONTH).sort();
   var spKey = !ym ? _mk[_mk.length-1]
@@ -346,6 +347,7 @@
             if(grpFoEff!=='A')internalV.push({h:capN+' FO제한위반',fl:flt.fl,p:grpFo});
             else{var iok='io|'+pair;if(!seen.io.has(iok)){seen.io.add(iok);intok.push({cap:b.cap,fl:grpFls,fo:grpFo,rule:'FO A only'});}}
           }
+          if(grpFo&&CFG.capABfo.has(grpFoN)&&capG==='C')internalV.push({h:grpFoN+' 기장제한위반(B 이상 기장과 편조)',fl:flt.fl,p:b.cap});
           if(CFG.foABonly.has(capN)){
             if(!['A','B'].includes(grpFoEff))internalV.push({h:capN+' FO제한위반',fl:flt.fl,p:grpFo});
             else{var iok2='io|'+pair;if(!seen.io.has(iok2)){seen.io.add(iok2);intok.push({cap:b.cap,fl:grpFls,fo:grpFo,rule:'FO A/B only'});}}
