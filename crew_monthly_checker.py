@@ -1,5 +1,6 @@
 # ==========================================
 # crew_monthly_checker.py
+# 버전: v3.17 (2026-12-13) — X등급 기장·부기장이 해당 칸에 혼자 편조되면 확인 필요 경고 표시 (같은 칸에 유자격자가 있으면 훈련으로 보고 제외), 기장 칸에 유자격 기장과 X가 함께 있으면 유자격 기장 기준으로 판정
 # 버전: v3.16 (2026-12-02) — 부기장 본인 기준 기장 등급 제한(foLimit side=fo) 지원
 # 버전: v3.15 (2026-11-18) — 등급 강제를 한 사람에 기간별 여러 건 지정 가능(예: C → A 순차 적용)
 # 버전: v3.14 (2026-11-18) — 기간 한정 부기장 등급 제한(foLimit) 지원
@@ -63,8 +64,8 @@ HEADLESS = False
 # 콘솔 배너(main() 상단)가 이 두 값을 그대로 출력한다.
 # 버전을 올릴 때 파일 맨 위 changelog 주석뿐 아니라 여기도 같이 바꿔야
 # 배너에 날짜가 안 밀린다 (v3.8 이전엔 배너 날짜가 하드코딩돼 있어 밀렸던 문제 수정).
-VERSION = 'v3.16'
-UPDATED = '2026-12-02'
+VERSION = 'v3.17'
+UPDATED = '2026-12-13'
 # ==========================================
 # 편조점검 규칙 로딩
 # 규칙(공항등급/세이프티명단/1000시간명단/등급강제)은 GitHub의 rules.json
@@ -243,6 +244,8 @@ def parse_table(html):
         fos    = NAME_RE.findall(fo_cell)
         extras = NAME_RE.findall(extra_cell)
 
+        # 기장 칸에 여러 명이면 유자격(A/B/C) 기장을 앞으로 (X 훈련생이 먼저 표시돼도 실제 기장 기준으로 판정)
+        caps = sorted(caps, key=lambda n: 0 if re.match(r'^[가-힣]{2,5}[ABC]', n) else 1)
         rest = ' '.join(cell_txt(cells[i]) for i in range(3, len(cells)))
 
         ordered = []
@@ -253,7 +256,7 @@ def parse_table(html):
 
         line = (' '.join(ordered) + ' ' + rest).strip()
         if line:
-            rows.append({'line': line, 'hasCap': len(caps) > 0, 'nFo': len(fos)})
+            rows.append({'line': line, 'hasCap': len(caps) > 0, 'nFo': len(fos), 'capCell': caps, 'foCell': fos})
     return rows
 
 TOKEN_RE = re.compile(
@@ -275,7 +278,7 @@ def parse_blocks(row_objs):
         if re.match(r'^LV$', L) and merged and re.search(r'[가-힣]{2,5}[ABCX]?$', merged[-1]['line']):
             merged[-1]['line'] += L
         else:
-            merged.append({'line': L, 'hasCap': o['hasCap'], 'nFo': o.get('nFo')})
+            merged.append({'line': L, 'hasCap': o['hasCap'], 'nFo': o.get('nFo'), 'capCell': o.get('capCell'), 'foCell': o.get('foCell')})
     clean = [o for o in merged if not is_junk(o['line'])]
 
     # 각 행(line)을 하나의 block으로 파싱 (line=block 1:1), hasCap 보존
@@ -300,7 +303,7 @@ def parse_blocks(row_objs):
             else:
                 i += 1
         if names or flights:
-            blocks.append({'names': names, 'flights': flights, 'hasCap': o['hasCap'], 'nFo': o.get('nFo')})
+            blocks.append({'names': names, 'flights': flights, 'hasCap': o['hasCap'], 'nFo': o.get('nFo'), 'capCell': o.get('capCell'), 'foCell': o.get('foCell')})
 
     # 편명만 있고 이름 없는 block은 앞 block에 편명 흡수 (연속 편명 대응)
     blk2 = []
@@ -317,7 +320,8 @@ def parse_blocks(row_objs):
             fo = b['names'][1] if len(b['names']) > 1 else ''
             extra = b['names'][2:]
             mains.append({'cap': b['names'][0], 'fo': fo, 'extra': extra,
-                           'flights': b['flights'], 'legs': make_legs(b['flights'], fo, extra)})
+                           'flights': b['flights'], 'legs': make_legs(b['flights'], fo, extra),
+                           'capCell': b.get('capCell'), 'foCell': b.get('foCell')})
         else:
             pending.append(b)
 
@@ -434,6 +438,16 @@ def check(blocks, sp_ban, sp_ok):
             if lv:
                 internalV.append({'type': '참고', 'note': True, 'detail': '🌫️LV 저시정 제한',
                                    'fl': fls, 'pair': f"{get_name(raw)} ({get_grade(raw)}{lv})", 'dom': cur_dom})
+        # X등급이 기장/부기장 칸에 혼자 있음(같은 칸에 A/B/C 없음) → 자격 미반영 의심. 같은 칸에 유자격자가 있으면 훈련으로 보고 제외
+        for role, cell in (('기장', b.get('capCell')), ('부기장', b.get('foCell'))):
+            if not cell:
+                continue
+            xs = [n for n in cell if get_grade(n) == 'X']
+            if not xs or any(get_grade(n) in ('A', 'B', 'C') for n in cell):
+                continue
+            internalV.append({'type':'내부위반','detail':f'X등급 {role} 단독 편조 (자격 미반영 의심, 확인 필요)',
+                               'fl':fls,'pair':','.join(get_name(n) for n in xs) + f" / {b['cap']}/{b['fo'] or '-'}",
+                               'ap':'','dom':cur_dom})
         if cap_n in CFG['qa']:
             internalV.append({'type':'참고','note':True,'detail':'ℹ️품질심사관','fl':fls,'pair':cap_n,'dom':cur_dom})
         if fo_disp and get_name(b['fo']) in CFG['qa']:

@@ -48,6 +48,9 @@
     while((m=nameRe.exec(foCell))!==null)fos.push(m[0]);
     nameRe.lastIndex=0;
     while((m=nameRe.exec(extraCell))!==null)extras.push(m[0]);
+    // 기장 칸에 여러 명이면 유자격(A/B/C) 기장을 앞으로 (X 훈련생이 먼저 표시돼도 실제 기장 기준으로 판정)
+    var capRank=function(n){return /^[가-힣]{2,5}[ABC]/.test(n)?0:1;};
+    caps=caps.map(function(n,i){return[n,i];}).sort(function(a,b){return capRank(a[0])-capRank(b[0])||a[1]-b[1];}).map(function(x){return x[0];});
     var rest='';
     for(var i=3;i<cells.length;i++)rest+=' '+cellTxt(cells[i]);
     var ordered=[],maxLen=Math.max(caps.length,fos.length);
@@ -57,13 +60,13 @@
     }
     ordered=ordered.concat(extras);
     var line=(ordered.join(' ')+rest).trim();
-    if(line)rows.push({line:line,hasCap:caps.length>0,nFo:fos.length});
+    if(line)rows.push({line:line,hasCap:caps.length>0,nFo:fos.length,capCell:caps,foCell:fos});
   });
   if(!rows.length){alert('편조 데이터를 찾을 수 없습니다.');return;}
   var raw=rows;
   var dm=location.href.match(/d=(\d{4}-\d{2}-\d{2})/);
-  var VERSION='v47';
-  var UPDATED='2026-12-02';
+  var VERSION='v48';
+  var UPDATED='2026-12-13';
   var date=dm?dm[1].replace(/-/g,'/'):'날짜미상';
   var ym=dm?dm[1].slice(0,7):'';
   var scheduleDate=dm?dm[1]:new Date().toISOString().slice(0,10);
@@ -132,7 +135,7 @@
       var L=o.line;
       if(/^LV$/.test(L)&&merged.length>0&&/[가-힣]{2,5}[ABCX]?$/.test(merged[merged.length-1].line)){
         merged[merged.length-1].line+=L;
-      }else merged.push({line:L,hasCap:o.hasCap,nFo:o.nFo});
+      }else merged.push({line:L,hasCap:o.hasCap,nFo:o.nFo,capCell:o.capCell,foCell:o.foCell});
     });
     var clean=merged.filter(function(o){return !isJunk(o.line);});
     // 각 행(line)을 하나의 block으로 파싱 (line=block 1:1), hasCap 보존
@@ -153,7 +156,7 @@
           if(i<N&&typed[i].t==='route'){var r=typed[i].v;i++;while(i<N&&typed[i].t==='time')i++;flights.push({fl:f,rt:r});}
         }else i++;
       }
-      if(names.length||flights.length)blocks.push({names:names,flights:flights,hasCap:o.hasCap,nFo:o.nFo});
+      if(names.length||flights.length)blocks.push({names:names,flights:flights,hasCap:o.hasCap,nFo:o.nFo,capCell:o.capCell,foCell:o.foCell});
     });
     // 편명만 있고 이름 없는 block은 앞 block에 편명 흡수 (연속 편명 대응)
     var blk2=[];
@@ -167,7 +170,7 @@
     var mains=[],pending=[],solos=[];
     blk2.forEach(function(b){
       if(b.hasCap)mains.push({cap:b.names[0],fo:b.names[1]||'',extra:b.names.slice(2),flights:b.flights,
-        legs:mkLegs(b.flights,b.names[1],b.names.slice(2))});
+        legs:mkLegs(b.flights,b.names[1],b.names.slice(2)),capCell:b.capCell,foCell:b.foCell});
       else pending.push(b);
     });
     // 부분합류 병합: 기장 없는 행을 편명 겹치는 편조에 붙임 (레그 단위로 정확히 담당자 반영)
@@ -266,6 +269,14 @@
           sp('✅사이트 등급 갱신 확인(오버라이드 해제 가능)',fls,nm+'('+sg+')');
         }
         if(hasLV(raw))sp('🌫️LV 저시정 제한',fls,getName(raw)+' ('+getGrade(raw)+'LV)');
+      });
+      // X등급이 기장/부기장 칸에 혼자 있음(같은 칸에 A/B/C 없음) → 자격 미반영 의심. 같은 칸에 유자격자가 있으면 훈련으로 보고 제외
+      [['기장',b.capCell],['부기장',b.foCell]].forEach(function(c){
+        var cell=c[1];if(!cell||!cell.length)return;
+        var xs=cell.filter(function(n){return getGrade(n)==='X';});
+        if(!xs.length)return;
+        if(cell.some(function(n){return['A','B','C'].includes(getGrade(n));}))return;
+        internalV.push({h:'X등급 '+c[0]+' 단독 편조 (자격 미반영 의심, 확인 필요)',fl:fls,p:xs.map(getName).join(',')+' / '+b.cap+'/'+(b.fo||'-')});
       });
       var foN0=getName(b.fo);
       if(CFG.qa.has(capN))sp('ℹ️품질심사관',fls,capN);
@@ -623,3 +634,4 @@
   document.addEventListener('keydown',onKey);
   }
 })();
+
