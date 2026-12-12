@@ -446,7 +446,7 @@ def check(blocks, sp_ban, sp_ok):
             if not xs or any(get_grade(n) in ('A', 'B', 'C') for n in cell):
                 continue
             internalV.append({'type':'내부위반','detail':f'X등급 {role} 단독 편조 (자격 미반영 의심, 확인 필요)',
-                               'fl':fls,'pair':','.join(get_name(n) for n in xs) + f" / {b['cap']}/{b['fo'] or '-'}",
+                               'fl':fls,'pair':f"{b['cap']}/{b['fo'] or '-'}",
                                'ap':'','dom':cur_dom})
         if cap_n in CFG['qa']:
             internalV.append({'type':'참고','note':True,'detail':'ℹ️품질심사관','fl':fls,'pair':cap_n,'dom':cur_dom})

@@ -276,7 +276,7 @@
         var xs=cell.filter(function(n){return getGrade(n)==='X';});
         if(!xs.length)return;
         if(cell.some(function(n){return['A','B','C'].includes(getGrade(n));}))return;
-        internalV.push({h:'X등급 '+c[0]+' 단독 편조 (자격 미반영 의심, 확인 필요)',fl:fls,p:xs.map(getName).join(',')+' / '+b.cap+'/'+(b.fo||'-')});
+        internalV.push({h:'X등급 '+c[0]+' 단독 편조 (자격 미반영 의심, 확인 필요)',fl:fls,p:b.cap+'/'+(b.fo||'-')});
       });
       var foN0=getName(b.fo);
       if(CFG.qa.has(capN))sp('ℹ️품질심사관',fls,capN);
@@ -634,4 +634,3 @@
   document.addEventListener('keydown',onKey);
   }
 })();
-
