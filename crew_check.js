@@ -14,7 +14,7 @@
       +'사유: '+e.message+'\n\n'
       +'네트워크 또는 GitHub 접속 상태를 확인한 뒤 다시 실행해주세요.');
   });
-
+ 
   function run(RULES){
   var tables=document.querySelectorAll('table');
   // 편조 테이블 자동 탐색: 노선 패턴(XXX/XXX)이 가장 많은 테이블 선택.
@@ -31,46 +31,14 @@
   }
   var TB=pickTable(tables);
   if(!TB){alert('편조 데이터를 찾을 수 없습니다.\n스케줄 페이지(CrewPairList.php)가 맞는지 확인해주세요.');return;}
-  var rows=[];
-  TB.querySelectorAll('tr').forEach(function(tr){
-    var cells=tr.cells;
-    if(!cells||cells.length<3){
-      var t=tr.textContent.replace(/[\t\n\r]+/g,' ').replace(/ {2,}/g,' ').trim();
-      if(t)rows.push({line:t,hasCap:true});
-      return;
-    }
-    var cellTxt=function(c){return c.textContent.replace(/[\t\n\r]+/g,' ').replace(/ {2,}/g,' ').trim();};
-    var capCell=cellTxt(cells[0]),foCell=cellTxt(cells[1]),extraCell=cells.length>2?cellTxt(cells[2]):'';
-    var nameRe=/[가-힣]{2,5}([ABCX](LV)?)?/g,m;
-    var caps=[],fos=[],extras=[];
-    while((m=nameRe.exec(capCell))!==null)caps.push(m[0]);
-    nameRe.lastIndex=0;
-    while((m=nameRe.exec(foCell))!==null)fos.push(m[0]);
-    nameRe.lastIndex=0;
-    while((m=nameRe.exec(extraCell))!==null)extras.push(m[0]);
-    // 기장 칸에 여러 명이면 유자격(A/B/C) 기장을 앞으로 (X 훈련생이 먼저 표시돼도 실제 기장 기준으로 판정)
-    var capRank=function(n){return /^[가-힣]{2,5}[ABC]/.test(n)?0:1;};
-    caps=caps.map(function(n,i){return[n,i];}).sort(function(a,b){return capRank(a[0])-capRank(b[0])||a[1]-b[1];}).map(function(x){return x[0];});
-    var rest='';
-    for(var i=3;i<cells.length;i++)rest+=' '+cellTxt(cells[i]);
-    var ordered=[],maxLen=Math.max(caps.length,fos.length);
-    for(var k=0;k<maxLen;k++){
-      if(k<caps.length)ordered.push(caps[k]);
-      if(k<fos.length)ordered.push(fos[k]);
-    }
-    ordered=ordered.concat(extras);
-    var line=(ordered.join(' ')+rest).trim();
-    if(line)rows.push({line:line,hasCap:caps.length>0,nFo:fos.length,capCell:caps,foCell:fos});
-  });
-  if(!rows.length){alert('편조 데이터를 찾을 수 없습니다.');return;}
-  var raw=rows;
   var dm=location.href.match(/d=(\d{4}-\d{2}-\d{2})/);
-  var VERSION='v49';
-  var UPDATED='2026-12-13';
-  var date=dm?dm[1].replace(/-/g,'/'):'날짜미상';
-  var ym=dm?dm[1].slice(0,7):'';
-  var scheduleDate=dm?dm[1]:new Date().toISOString().slice(0,10);
-
+  var VERSION='v51';
+  var UPDATED='2026-12-26';
+  // 날짜를 고르지 않은 화면은 오늘(KST) 기준으로 판정
+  var scheduleDate=dm?dm[1]:new Date(Date.now()+9*3600*1000).toISOString().slice(0,10);
+  var date=scheduleDate.replace(/-/g,'/')+(dm?'':' (날짜 미선택, 오늘 기준)');
+  var ym=scheduleDate.slice(0,7);
+ 
   var CFG={
     A:new Set(RULES.airports.A),
     B:new Set(RULES.airports.B),
@@ -93,19 +61,64 @@
   (RULES.foLimit||[]).forEach(function(e){if(!ovActive(e,scheduleDate))return;if(e.side==='fo')CFG.capABfo.add(e.name);else(e.rule==='A'?CFG.foAonly:CFG.foABonly).add(e.name);});
   var SP_BY_MONTH=RULES.safetyByMonth;
   var _mk=Object.keys(SP_BY_MONTH).sort();
-  var spKey = !ym ? _mk[_mk.length-1]
-            : (SP_BY_MONTH[ym] ? ym
-            : (_mk.filter(function(k){return k<=ym;}).pop()||_mk[0]));
+  var spKey = SP_BY_MONTH[ym] ? ym
+            : (_mk.filter(function(k){return k<=ym;}).pop()||_mk[0]);
   var spSel=SP_BY_MONTH[spKey];
   CFG.spBan=new Set(spSel.ban);
   CFG.spOK=new Set(spSel.ok);
   var spMonthLabel=spKey.replace('-','.')+' 기준';
-  var spMissing=!!ym&&!SP_BY_MONTH[ym]; // 조회월 명단이 rules.json에 아직 없음 → 이전 달 명단으로 대체 중
+  var spMissing=!SP_BY_MONTH[ym]; // 조회월 명단이 rules.json에 아직 없음 → 이전 달 명단으로 대체 중
+  var rows=[];
+  TB.querySelectorAll('tr').forEach(function(tr){
+    var cells=tr.cells;
+    if(!cells||cells.length<3){
+      var t=tr.textContent.replace(/[\t\n\r]+/g,' ').replace(/ {2,}/g,' ').trim();
+      if(t)rows.push({line:t,hasCap:true});
+      return;
+    }
+    // 태그가 다른 글자는 띄어서 읽음 (등급 없는 이름이 다음 이름과 붙어 읽히지 않게)
+    var nodeTxt=function(n){
+      if(n.nodeType===3)return n.nodeValue;
+      if(n.nodeType!==1||/^(SCRIPT|STYLE)$/i.test(n.nodeName))return '';
+      return Array.prototype.map.call(n.childNodes,nodeTxt).join(' ');
+    };
+    // 이름·등급·LV 사이 공백 제거 ("홍길동 C LV" → "홍길동CLV"). 월간조회 cell_txt와 같은 규칙
+    var cellTxt=function(c){
+      return nodeTxt(c).replace(/\s+/g,' ')
+        .replace(/([가-힣]) *([ABCX]) *(LV)?(?![A-Za-z])/g,function(_,n,g,lv){return n+g+(lv||'');}).trim();
+    };
+    var capCell=cellTxt(cells[0]),foCell=cellTxt(cells[1]),extraCell=cells.length>2?cellTxt(cells[2]):'';
+    var nameRe=/[가-힣]{2,5}([ABCX](LV)?)?/g,m;
+    var caps=[],fos=[],extras=[];
+    while((m=nameRe.exec(capCell))!==null)caps.push(m[0]);
+    nameRe.lastIndex=0;
+    while((m=nameRe.exec(foCell))!==null)fos.push(m[0]);
+    nameRe.lastIndex=0;
+    while((m=nameRe.exec(extraCell))!==null)extras.push(m[0]);
+    // 기장 칸에 여러 명이면 유자격(A/B/C) 기장을 앞으로 (X 훈련생이 먼저 표시돼도 실제 기장 기준으로 판정, 강제 등급 반영)
+    var capRank=function(n){return isGraded(n)?0:1;};
+    var byRank=function(a){return a.map(function(n,i){return[n,i];}).sort(function(x,y){return capRank(x[0])-capRank(y[0])||x[1]-y[1];}).map(function(x){return x[0];});};
+    caps=byRank(caps);
+    // 부기장 칸도 유자격 부기장을 앞으로 (훈련생이 먼저 표시돼도 실제 부기장 기준으로 판정)
+    fos=byRank(fos);
+    var rest='';
+    for(var i=3;i<cells.length;i++)rest+=' '+cellTxt(cells[i]);
+    var ordered=[],maxLen=Math.max(caps.length,fos.length);
+    for(var k=0;k<maxLen;k++){
+      if(k<caps.length)ordered.push(caps[k]);
+      if(k<fos.length)ordered.push(fos[k]);
+    }
+    ordered=ordered.concat(extras);
+    var line=(ordered.join(' ')+rest).trim();
+    if(line)rows.push({line:line,hasCap:caps.length>0,nFo:fos.length,capCell:caps,foCell:fos});
+  });
+  if(!rows.length){alert('편조 데이터를 찾을 수 없습니다.');return;}
+  var raw=rows;
   var KR=new Set(RULES.koreanAirports);
   function isDom(rt){var p=String(rt||'').split('/');return KR.has(p[0])&&KR.has(p[1]);}
   var WATCH=new Set(RULES.watchAirports||[]);
   function hitsWatch(rt){var p=String(rt||'').split('/');return WATCH.has(p[0])||WATCH.has(p[1]);}
-
+ 
   function getName(s){return s.replace(/[ABCX](LV)?.*$/,'');}
   function hasLV(s){return /^[가-힣]{2,5}[ABCX]LV/.test(s);}
   function getSiteGrade(s){
@@ -126,8 +139,29 @@
     if(ov)return ov.grade;
     return getSiteGrade(s);
   }
+  function isGraded(n){return['A','B','C'].includes(getGrade(n));}
   function isJunk(s){return /^\d{1,2}\/\d{1,2}/.test(s)||/편조/.test(s)||/점검/.test(s)||s.length===0;}
-
+ 
+  function foEffOf(s){
+    var g=getGrade(s);
+    if(CFG.captainTrainee.has(getName(s))||g==='X')return 'SKIP';
+    return g;
+  }
+  // 짝에 따라 달라지는 위반이 있는지 (등급 조합, 개인별 편조 제한)
+  function pairBad(cap,fo){
+    var cg=getGrade(cap),fe=foEffOf(fo),cn=getName(cap);
+    return(cg==='C'&&fe!=='A')||(fe==='C'&&cg!=='A')
+      ||(CFG.foAonly.has(cn)&&fe!=='A')||(CFG.foABonly.has(cn)&&!['A','B'].includes(fe))
+      ||(CFG.capABfo.has(getName(fo))&&cg==='C');
+  }
+  // 짝을 바꾸면 모든 조가 정상이 되는 조합이 있는지
+  function hasCleanPairing(caps,fos){
+    if(!caps.length)return true;
+    return fos.some(function(f,i){
+      return !pairBad(caps[0],f)&&hasCleanPairing(caps.slice(1),fos.slice(0,i).concat(fos.slice(i+1)));
+    });
+  }
+ 
   function parse(rowObjs){
     // LV 단독 라인은 앞 행 마지막 이름에 병합
     var merged=[];
@@ -166,11 +200,12 @@
       }else if(b.names.length)blk2.push(b);
     });
     // 분류: 기장셀 있는 행 → main / 기장셀 없는 행 → pending(부분합류 후보)
-    function mkLegs(flights,fo,extra){return flights.map(function(f){return{fl:f.fl,rt:f.rt,fo:fo||'',extra:(extra||[]).slice()};});}
+    // foSeat: 그 레그의 부기장 칸에 있는 사람 (칸 구조를 모르면 null)
+    function mkLegs(flights,fo,extra,foSeat){return flights.map(function(f){return{fl:f.fl,rt:f.rt,fo:fo||'',extra:(extra||[]).slice(),foSeat:foSeat?foSeat.slice():null};});}
     var mains=[],pending=[],solos=[];
     blk2.forEach(function(b){
       if(b.hasCap)mains.push({cap:b.names[0],fo:b.names[1]||'',extra:b.names.slice(2),flights:b.flights,
-        legs:mkLegs(b.flights,b.names[1],b.names.slice(2)),capCell:b.capCell,foCell:b.foCell});
+        legs:mkLegs(b.flights,b.names[1],b.names.slice(2),b.foCell),capCell:b.capCell,foCell:b.foCell,row:b.names});
       else pending.push(b);
     });
     // 부분합류 병합: 기장 없는 행을 편명 겹치는 편조에 붙임 (레그 단위로 정확히 담당자 반영)
@@ -179,47 +214,82 @@
       // FO셀/기타셀 구분: nFo 없으면(구조 미상) 기존처럼 첫 이름=FO
       var nFo=(typeof p.nFo==='number')?p.nFo:1;
       var pFos=p.names.slice(0,nFo),pExtras=p.names.slice(nFo);
-      var pfl=new Set(p.flights.map(function(f){return f.fl;})),target=null,best=0;
-      mains.forEach(function(m){
-        var mfl=new Set(m.flights.map(function(f){return f.fl;})),cnt=0;
-        pfl.forEach(function(f){if(mfl.has(f))cnt++;});
-        if(cnt>best){best=cnt;target=m;}
-      });
-      if(target&&best>0){
-        // 등급 있는 FO셀 인원 → 해당 레그 FO 교대 / 훈련생·DH(무등급·X)와 기타셀 인원 → 기존 FO 유지하고 동승자로 추가
-        var foReal=pFos.filter(function(n){return !isSub(n);});
-        var add=pFos.filter(isSub).concat(pExtras);
-        target.legs.forEach(function(leg){
-          if(!pfl.has(leg.fl))return;
-          if(foReal.length){leg.fo=foReal[0];leg.extra=foReal.slice(1).concat(add);}
-          else leg.extra=leg.extra.concat(add);
+      var left=new Set(p.flights.map(function(f){return f.fl;})),merged=false;
+      // 등급 있는 FO셀 인원 → 해당 레그 FO 교대 / 훈련생·DH(무등급·X)와 기타셀 인원 → 기존 FO 유지하고 동승자로 추가
+      var foReal=pFos.filter(function(n){return !isSub(n);});
+      var foSub=pFos.filter(isSub);
+      // 가장 많이 겹치는 편조부터 붙이고, 남은 레그는 다음 편조에 붙임 (중간에 기장이 바뀌는 경우)
+      while(left.size){
+        var target=null,best=0;
+        mains.forEach(function(m){
+          var mfl=new Set(m.flights.map(function(f){return f.fl;})),cnt=0;
+          left.forEach(function(f){if(mfl.has(f))cnt++;});
+          if(cnt>best){best=cnt;target=m;}
         });
+        if(!target)break;
+        merged=true;
+        var hit=new Set();
+        target.legs.forEach(function(leg){
+          if(!left.has(leg.fl))return;
+          hit.add(leg.fl);
+          var add=foSub.concat(pExtras);
+          if(foReal.length){
+            // 기장과 부기장이 1명씩인 편조에서 교대되는 원래 부기장만 빠지고, 이미 타고 있던 사람은 유지
+            var swapped=(target.foCell||[]).indexOf(leg.fo)>=0&&!isSub(leg.fo)
+              &&(target.foCell||[]).filter(isGraded).length===1&&(target.capCell||[]).filter(isGraded).length<=1;
+            var keep=leg.fo&&!swapped?[leg.fo]:[];
+            leg.extra=keep.concat(leg.extra,foReal.slice(1),add);
+            leg.fo=foReal[0];
+          }else{
+            // 부기장 자리가 비어 있고 X가 부기장 칸에 있으면 그 레그의 부기장으로 봄
+            if(!leg.fo){
+              var fx=add.findIndex(function(n,i){return i<foSub.length&&getGrade(n)==='X';});
+              if(fx>=0)leg.fo=add.splice(fx,1)[0];
+            }
+            leg.extra=leg.extra.concat(add);
+          }
+          if(leg.foSeat)leg.foSeat=leg.foSeat.concat(pFos);
+        });
+        hit.forEach(function(f){left.delete(f);});
         p.names.forEach(function(nm){ // 대표 표시값
           if(!target.fo)target.fo=nm;
           else if(nm!==target.fo&&target.extra.indexOf(nm)<0)target.extra.push(nm);
         });
-      }else if(!p.names.every(isSub)&&p.names.length>=2){
+      }
+      if(merged)return;
+      if(!p.names.every(isSub)&&p.names.length>=2){
         mains.push({cap:p.names[0],fo:p.names[1],extra:p.names.slice(2),flights:p.flights,
           legs:mkLegs(p.flights,p.names[1],p.names.slice(2))});
       }else{p.asSolo=true;solos.push(p);} // 겹치는 편조 없음 → 별도 표시
     });
-    // 4인편성 split
+    // 4인편성 split: 기장 칸에 유자격자가 2명 이상이고 짝이 될 부기장도 2명 이상일 때만 나눔
     var result=[];
     mains.forEach(function(m){
-      var all=[m.cap,m.fo].concat(m.extra);
-      var graded=all.filter(function(n){return['A','B','C'].includes(getGrade(n));});
-      var nograde=all.filter(function(n){return!['A','B','C'].includes(getGrade(n))&&getGrade(n)!=='X';});
-      if(graded.length>=4){
-        result.push({cap:graded[0],fo:graded[1],extra:nograde,flights:m.flights,legs:mkLegs(m.flights,graded[1],nograde)});
-        result.push({cap:graded[2],fo:graded[3],extra:[],flights:m.flights,legs:mkLegs(m.flights,graded[3],[])});
-      }else result.push(m);
+      var capGr=(m.capCell||[]).filter(isGraded);
+      var rowNames=m.row||[];
+      var others=rowNames.filter(function(n){return(m.capCell||[]).indexOf(n)<0&&(m.foCell||[]).indexOf(n)<0;});
+      var foGr=(m.foCell||[]).concat(others).filter(isGraded);
+      var nPair=Math.min(capGr.length,foGr.length);
+      if(nPair<2){result.push(m);return;}
+      capGr=capGr.slice(0,nPair);foGr=foGr.slice(0,nPair);
+      // 짝에 들어가지 않은 사람은 어느 조인지 알 수 없으므로 모든 조의 동승자로 봄
+      var rest=rowNames.filter(function(n){return capGr.indexOf(n)<0&&foGr.indexOf(n)<0;});
+      var alt=hasCleanPairing(capGr,foGr);
+      capGr.forEach(function(c,i){
+        result.push({cap:c,fo:foGr[i],extra:rest.slice(),flights:m.flights,pairAlt:alt&&pairBad(c,foGr[i]),
+          legs:m.legs.map(function(leg){
+            // 일부 레그만 합류한 사람은 그 레그에만 추가
+            var add=[leg.fo].concat(leg.extra).filter(function(n){return n&&rowNames.indexOf(n)<0;});
+            return{fl:leg.fl,rt:leg.rt,fo:foGr[i],extra:rest.concat(add),foSeat:null};
+          })});
+      });
     });
     solos.forEach(function(s){
       if(s.asSolo)result.push({isSolo:true,names:s.names,flights:s.flights});
     });
     return result;
   }
-
+ 
   function groupLegs(legs){
     // fo/extra 조합이 같은 연속 레그를 하나의 그룹으로 묶음 (실제 담당 구간 기준)
     var groups=[];
@@ -231,7 +301,21 @@
     });
     return groups;
   }
-
+ 
+  // 부기장 자리에 유자격자가 없는 레그의 경고 문구. 문제없으면 h가 빈 문자열
+  function foSeatIssue(b,leg,capG){
+    var none={h:'',who:''},seat=leg.foSeat;
+    if(!seat||seat.some(isGraded)||(leg.fo&&isGraded(leg.fo)))return none;
+    // C기장 관숙 편성(FO A 동승)은 정상 편성이므로 제외
+    if(capG==='C'&&leg.extra.some(function(n){return getGrade(n)==='A';}))return none;
+    var x=seat.filter(function(n){return getGrade(n)==='X';})[0];
+    if(x)return{h:'X등급 부기장 단독 편조 (자격 미반영 의심, 확인 필요)',who:x};
+    if(seat.length)return{h:'무등급 부기장 단독 편조 (확인 필요)',who:seat[0]};
+    // 기장 칸에 2명 이상이면 캡틴 훈련 등으로 보고 제외
+    if((b.capCell||[]).length>=2)return none;
+    return{h:'부기장 없음 (확인 필요)',who:'-'};
+  }
+ 
   function check(blocks){
     var violations=[],internalV=[],specials=[],ccap=[],cfo=[],aap=[],intok=[],domList=[],capTrainee=[];
     var seen={cc:new Map(),cf:new Map(),aa:new Map(),sp:new Set(),io:new Set()};
@@ -270,14 +354,22 @@
         }
         if(hasLV(raw))sp('🌫️LV 저시정 제한',fls,getName(raw)+' ('+getGrade(raw)+'LV)');
       });
-      // X등급이 기장/부기장 칸에 혼자 있음(같은 칸에 A/B/C 없음) → 자격 미반영 의심. 같은 칸에 유자격자가 있으면 훈련으로 보고 제외
-      [['기장',b.capCell],['부기장',b.foCell]].forEach(function(c){
-        var cell=c[1];if(!cell||!cell.length)return;
-        var xs=cell.filter(function(n){return getGrade(n)==='X';});
-        if(!xs.length)return;
-        if(cell.some(function(n){return['A','B','C'].includes(getGrade(n));}))return;
-        internalV.push({h:'X등급 '+c[0]+' 단독 편조 (자격 미반영 의심, 확인 필요)',fl:fls,p:b.cap+'/'+(b.fo||'-')});
+      // 기장 칸에 유자격자가 없음 → 자격 미반영 의심. 같은 칸에 유자격자가 있으면 훈련으로 보고 제외
+      var capCell=b.capCell||[];
+      if(capCell.length&&!capCell.some(isGraded)){
+        if(capCell.some(function(n){return getGrade(n)==='X';}))
+          internalV.push({h:'X등급 기장 단독 편조 (자격 미반영 의심, 확인 필요)',fl:fls,p:b.cap+'/'+(b.fo||'-')});
+        else if(b.flights.length)
+          internalV.push({h:'무등급 기장 단독 편조 (확인 필요)',fl:fls,p:b.cap+'/'+(b.fo||'-')});
+      }
+      // 부기장 자리는 레그별로 확인 (일부 레그만 합류한 사람 포함)
+      var seatRuns=[];
+      (b.legs||[]).forEach(function(leg){
+        var w=foSeatIssue(b,leg,capG),last=seatRuns[seatRuns.length-1];
+        if(last&&last.h===w.h&&last.who===w.who)last.fls.push(leg.fl);
+        else seatRuns.push({h:w.h,who:w.who,fls:[leg.fl]});
       });
+      seatRuns.forEach(function(x){if(x.h)internalV.push({h:x.h,fl:x.fls.join('/'),p:b.cap+'/'+x.who});});
       var foN0=getName(b.fo);
       if(CFG.qa.has(capN))sp('ℹ️품질심사관',fls,capN);
       if(CFG.qa.has(foN0))sp('ℹ️품질심사관',fls,foN0);
@@ -285,7 +377,7 @@
       if(CFG.dlcp.has(foN0))sp('ℹ️사내심사관',fls,foN0);
       if(CFG.flti.has(capN))sp('ℹ️교관',fls,capN);
       if(CFG.flti.has(foN0))sp('ℹ️교관',fls,foN0);
-
+ 
       // ── 규정/세이프티 판정은 실제 담당 구간(레그 그룹) 단위로 정확히 처리 ──
       var srcLegs=(b.legs&&b.legs.length)?b.legs:b.flights.map(function(f){return{fl:f.fl,rt:f.rt,fo:b.fo,extra:b.extra||[]};});
       var groups=groupLegs(srcLegs);
@@ -297,8 +389,11 @@
         if(isCaptTrainee)grpFoEff='SKIP';
         var grpFls=grp.flights.map(function(f){return f.fl;}).join('/');
         var pair=b.cap+'/'+(grpFo||'-');
+        var altMsg=b.pairAlt?' - 4인 편성, 짝 확인 필요':'';
+        // FO 없이 기장 칸의 X와 둘만 타는 캡틴 훈련이면 부기장 등급 제한을 적용하지 않음
+        var isCapTraining=grpFoG==='X'&&(b.capCell||[]).indexOf(grpFo)>=0;
         if(isCaptTrainee)capTrainee.push({cap:b.cap,fo:grpFo,fl:grpFls,grade:grpFoG,d:curDom});
-
+ 
         var hasTrainee=(capG===''||capG==='X')||(grpFoG===''||grpFoG==='X')||grpExtra.some(function(e){var g=getGrade(e);return g===''||g==='X';});
         if(hasTrainee){
           [b.cap,grpFo].concat(grpExtra).forEach(function(rw){
@@ -310,7 +405,7 @@
             else internalV.push({h:'세이프티 불가자 + 훈련/관숙 동승 (확인 필요)',fl:grpFls,p:nm+' / '+pair});
           });
         }
-
+ 
         grp.flights.forEach(function(flt){
           var parts=flt.rt.split('/'),org=parts[0],dst=parts[1];
           if(capG==='C'){
@@ -323,7 +418,7 @@
             track(ccap,seen.cc,ck,{p:pair,fl:grpFls,ok:ok});
             if(!ok){
               var msg=(grpFoEff==='SKIP'||grpFoEff==='')?'C기장 관숙 편성 위반(FO A 동승 필요)':'C기장 페어링 위반';
-              violations.push({g:msg,fl:flt.fl,p:pair});
+              violations.push({g:msg+altMsg,fl:flt.fl,p:pair});
             }
             if(obsAFO&&ok)sp('✅C기장 관숙편성',grpFls,b.cap+'+'+grpFo+'+'+getName(obsAFO)+'(A)');
             [org,dst].forEach(function(ap){
@@ -334,7 +429,7 @@
           if(grpFoEff==='C'){
             var ok2=capG==='A',ck2='cf|'+pair;
             track(cfo,seen.cf,ck2,{p:pair,fl:grpFls,ok:ok2});
-            if(!ok2)violations.push({g:'C부기장 페어링 위반',fl:flt.fl,p:pair});
+            if(!ok2)violations.push({g:'C부기장 페어링 위반'+altMsg,fl:flt.fl,p:pair});
             [org,dst].forEach(function(ap){
               if(!CFG.A.has(ap)&&!CFG.B.has(ap)&&!CFG.C.has(ap))violations.push({g:'C부기장 분류외 공항 위반',fl:flt.fl,p:pair,ap:ap});
             });
@@ -347,6 +442,7 @@
               if(!cok)violations.push({g:'A공항 기장 등급 위반',fl:flt.fl,p:pair,ap:ap});
               if(!fok)violations.push({g:'A공항 부기장 등급 위반',fl:flt.fl,p:pair,ap:ap});
             }
+            if(capG!=='C'&&!CFG.A.has(ap)&&!CFG.B.has(ap)&&!CFG.C.has(ap))sp('ℹ️분류외 공항 운항 (공항 등급표 확인 필요)',grpFls,b.cap+' ('+ap+')');
             if(ap==='CXR'&&CFG.cxrBan.has(capN))internalV.push({h:'CXR 금지',fl:flt.fl,p:b.cap});
             if(ap==='DAD'&&CFG.dadBan.has(capN))internalV.push({h:'DAD 금지',fl:flt.fl,p:b.cap});
             if(CFG.hr1000Airports.has(ap)){
@@ -354,13 +450,13 @@
               else sp('🛫생지공항(1000hr↑) 정상',grpFls,b.cap+' ('+ap+')');
             }
           });
-          if(CFG.foAonly.has(capN)){
-            if(grpFoEff!=='A')internalV.push({h:capN+' FO제한위반',fl:flt.fl,p:grpFo});
+          if(CFG.foAonly.has(capN)&&!isCapTraining){
+            if(grpFoEff!=='A')internalV.push({h:capN+' FO제한위반'+altMsg,fl:flt.fl,p:grpFo});
             else{var iok='io|'+pair;if(!seen.io.has(iok)){seen.io.add(iok);intok.push({cap:b.cap,fl:grpFls,fo:grpFo,rule:'FO A only'});}}
           }
-          if(grpFo&&CFG.capABfo.has(grpFoN)&&capG==='C')internalV.push({h:grpFoN+' 기장제한위반(B 이상 기장과 편조)',fl:flt.fl,p:b.cap});
-          if(CFG.foABonly.has(capN)){
-            if(!['A','B'].includes(grpFoEff))internalV.push({h:capN+' FO제한위반',fl:flt.fl,p:grpFo});
+          if(grpFo&&CFG.capABfo.has(grpFoN)&&capG==='C')internalV.push({h:grpFoN+' 기장제한위반(B 이상 기장과 편조)'+altMsg,fl:flt.fl,p:b.cap});
+          if(CFG.foABonly.has(capN)&&!isCapTraining){
+            if(!['A','B'].includes(grpFoEff))internalV.push({h:capN+' FO제한위반'+altMsg,fl:flt.fl,p:grpFo});
             else{var iok2='io|'+pair;if(!seen.io.has(iok2)){seen.io.add(iok2);intok.push({cap:b.cap,fl:grpFls,fo:grpFo,rule:'FO A/B only'});}}
           }
         });
@@ -377,7 +473,7 @@
     });
     return{violations:violations,internalV:internalV,specials:specials,ccap:ccap,cfo:cfo,aap:aap,intok:intok,domList:domList,total:flSet.size,ferry:ferrySet.size,ferryList:Array.from(ferrySet),capTrainee:capTrainee};
   }
-
+ 
   function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
   function thRow(cols){return '<tr class="th">'+cols.map(function(c){return'<td>'+c+'</td>';}).join('')+'</tr>';}
   function row(cells){return '<tr>'+(cells.map(function(c){return'<td>'+c+'</td>';}).join(''))+'</tr>';}
@@ -394,7 +490,7 @@
     if(/^(✅|🛫)/.test(s))k='ok';else if(/^🌫/.test(s))k='wn';
     return '<span class="dot '+k+'"></span>'+esc(s.replace(/^[^A-Za-z0-9가-힣]+/,''));
   }
-
+ 
   var STYLE=[
     '#_crewck,#_crewck button{font-family:"Pretendard","Malgun Gothic","맑은 고딕","Apple SD Gothic Neo",sans-serif}',
     '#_crewck *{box-sizing:border-box}',
@@ -462,7 +558,7 @@
     '#_crewck .xls{width:100%;margin-bottom:10px;padding:9px;border-radius:8px;border:1px solid #15803d;background:#15803d;color:#fff;font-weight:700;font-size:13px;cursor:pointer}',
     '#_crewck .xls:hover{background:#166534;border-color:#166534}'
   ].join('');
-
+ 
   function tabBar(mode){
     var h='<div class="cktabs" role="tablist">';
     [['all','전체 점검'],['dom','국내선 편조']].forEach(function(t){
@@ -470,7 +566,7 @@
     });
     return h+'</div>';
   }
-
+ 
   function downloadDomExcel(L, dateLabel){
     var nMix=L.filter(function(x){return x.mix;}).length;
     var rowsHtml=L.map(function(x){
@@ -512,7 +608,7 @@
     document.body.removeChild(a);
     setTimeout(function(){URL.revokeObjectURL(url);},1000);
   }
-
+ 
   function renderDom(r){
     var L=r.domList,h=tabBar('dom');
     var nMix=L.filter(function(x){return x.mix;}).length;
@@ -533,7 +629,7 @@
     h+='</tbody></table></div>';
     return h;
   }
-
+ 
   function render(r,mode){
     if(mode==='dom')return renderDom(r);
     var vc=r.violations.length,ic=r.internalV.length,h=tabBar('all');
@@ -592,7 +688,7 @@
     if(!vc&&!ic&&!r.specials.length)h+='<div class="none">✅ 이상 없음</div>';
     return h;
   }
-
+ 
   var result=check(parse(raw));
   var panel=document.createElement('div');
   panel.id='_crewck';
@@ -602,7 +698,7 @@
   var FOOT='<div class="ft"><span>세이프티(FO) 명단 기준 <b>'+spMonthLabel+'</b></span><span>최신본 자동 로드 (GitHub) · <b>'+VERSION+' · '+UPDATED+'</b></span></div>';
   panel.setAttribute('role','dialog');
   panel.setAttribute('aria-label','편조 점검');
-
+ 
   var mode='all';
   function draw(){
     panel.innerHTML=HEAD+render(result,mode)+FOOT;
@@ -634,3 +730,4 @@
   document.addEventListener('keydown',onKey);
   }
 })();
+ 
