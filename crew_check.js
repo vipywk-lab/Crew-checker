@@ -32,7 +32,7 @@
   var TB=pickTable(tables);
   if(!TB){alert('편조 데이터를 찾을 수 없습니다.\n스케줄 페이지(CrewPairList.php)가 맞는지 확인해주세요.');return;}
   var dm=location.href.match(/d=(\d{4}-\d{2}-\d{2})/);
-  var VERSION='v54';
+  var VERSION='v55';
   var UPDATED='2026-12-26';
   // 날짜를 고르지 않은 화면은 오늘(KST) 기준으로 판정
   var scheduleDate=dm?dm[1]:new Date(Date.now()+9*3600*1000).toISOString().slice(0,10);
@@ -55,7 +55,8 @@
     gradeOverride:new Map(Object.keys(RULES.gradeOverride||{}).map(function(k){return [k,RULES.gradeOverride[k]];})),
     hr1000Airports:new Set(RULES.hr1000Airports),
     hr1000:new Set(RULES.hr1000),
-    captainTrainee:new Set(RULES.captainTrainee||[])
+    captainTrainee:new Set(RULES.captainTrainee||[]),
+    capNotice:(RULES.capNotice||[])
   };
   CFG.capABfo=new Set();
   (RULES.foLimit||[]).forEach(function(e){if(!ovActive(e,scheduleDate))return;if(e.side==='fo')CFG.capABfo.add(e.name);else(e.rule==='A'?CFG.foAonly:CFG.foABonly).add(e.name);});
@@ -370,6 +371,15 @@
         else seatRuns.push({h:w.h,who:w.who,fls:[leg.fl]});
       });
       seatRuns.forEach(function(x){if(x.h)internalV.push({h:x.h,fl:x.fls.join('/'),p:b.cap+'/'+x.who});});
+      // 지정한 공항에 지정한 등급의 기장이 편조되면 알림 (위반 아님, 기간은 rules.json capNotice)
+      CFG.capNotice.forEach(function(e){
+        if(!ovActive(e,scheduleDate))return;
+        var nf=b.flights.filter(function(f){return String(f.rt||'').split('/').indexOf(e.airport)>=0;}).map(function(f){return f.fl;}).join('/');
+        if(!nf)return;
+        (capCell.length?capCell:[b.cap]).forEach(function(n){
+          if(getGrade(n)===e.grade)sp('⚠️'+e.airport+' '+e.grade+'등급 기장 편조 (확인 필요'+(e.until?', '+e.until+'까지':'')+')',nf,getName(n)+'('+e.grade+')');
+        });
+      });
       var foN0=getName(b.fo);
       if(CFG.qa.has(capN))sp('ℹ️품질심사관',fls,capN);
       if(CFG.qa.has(foN0))sp('ℹ️품질심사관',fls,foN0);
@@ -711,8 +721,8 @@
         sgGroups[x.g].push(x);
       });
       // 확인이 필요한 항목을 먼저, 교관·심사관은 마지막에 작게 표시
-      var rank=function(g){return /확인/.test(g)?0:/교관|심사관/.test(g)?2:1;};
-      [0,1,2].forEach(function(k){
+      var rank=function(g){return /^⚠/.test(g)?-1:/확인/.test(g)?0:/교관|심사관/.test(g)?2:1;};
+      [-1,0,1,2].forEach(function(k){
         sgOrder.filter(function(g){return rank(g)===k;}).forEach(function(g){
           h+='<div class="g"><div class="gl">'+lblH(g)+' <em>'+sgGroups[g].length+'</em></div><div class="'+(k===2?'chs':'its')+'">'+sgGroups[g].map(spItem).join('')+'</div></div>';
         });

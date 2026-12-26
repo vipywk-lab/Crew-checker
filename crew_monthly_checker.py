@@ -1,5 +1,6 @@
 # ==========================================
 # crew_monthly_checker.py
+# 버전: v3.20 (2026-12-26) — 지정한 공항에 C등급 기장이 편조되면 참고로 표시 (CTS, 2027-03-28까지)
 # 버전: v3.19 (2026-12-26) — 등급과 LV가 떨어져 표시돼도 저시정(LV) 표시가 빠지지 않게 수정, 부기장 칸에 훈련생이 먼저 표시돼도 유자격 부기장 기준으로 판정
 # 버전: v3.18 (2026-12-26) — 4인 편성·중간 합류 편조의 세이프티 경고 누락과 잘못된 위반 표시 수정, 부기장 없음/무등급 단독 편조 확인 표시 추가,
 #        조회하지 못한 날짜를 결과에 표시, 직전 조회와는 겹치는 날짜만 비교, 날짜마다 엑셀 저장
@@ -67,7 +68,7 @@ HEADLESS = False
 # 콘솔 배너(main() 상단)가 이 두 값을 그대로 출력한다.
 # 버전을 올릴 때 파일 맨 위 changelog 주석뿐 아니라 여기도 같이 바꿔야
 # 배너에 날짜가 안 밀린다 (v3.8 이전엔 배너 날짜가 하드코딩돼 있어 밀렸던 문제 수정).
-VERSION = 'v3.19'
+VERSION = 'v3.20'
 UPDATED = '2026-12-26'
 # ==========================================
 # 편조점검 규칙 로딩
@@ -118,6 +119,7 @@ CFG = {
     "hr1000Airports": set(RULES["hr1000Airports"]),
     "hr1000": set(RULES["hr1000"]),
     "captainTrainee": set(RULES.get("captainTrainee", [])),
+    "capNotice": RULES.get("capNotice", []),
 }
 
 # 월별 세이프티(FO) 불가/예외 명단 (rules.json 에서 로딩)
@@ -541,6 +543,18 @@ def check(blocks, sp_ban, sp_ok):
             if h:
                 internalV.append({'type':'내부위반','detail':h,'fl':'/'.join(x['fl'] for x in run_legs),
                                    'pair':f"{b['cap']}/{who}",'ap':'','dom':any(is_dom_tab(x['rt']) for x in run_legs)})
+        # 지정한 공항에 지정한 등급의 기장이 편조되면 알림 (위반 아님, 기간은 rules.json capNotice)
+        for e in CFG['capNotice']:
+            if not ov_active(e, _current_schedule_date or datetime.now().strftime('%Y-%m-%d')):
+                continue
+            nf = [f for f in b['flights'] if e['airport'] in str(f['rt'] or '').split('/')]
+            if not nf:
+                continue
+            until = f", {e['until']}까지" if e.get('until') else ''
+            for n in cap_cell or [b['cap']]:
+                if get_grade(n) == e['grade']:
+                    internalV.append({'type':'참고','note':True,'detail':f"⚠️{e['airport']} {e['grade']}등급 기장 편조 (확인 필요{until})",
+                                       'fl':'/'.join(f['fl'] for f in nf),'pair':f"{get_name(n)}({e['grade']})",'dom':cur_dom})
         if cap_n in CFG['qa']:
             internalV.append({'type':'참고','note':True,'detail':'ℹ️품질심사관','fl':fls,'pair':cap_n,'dom':cur_dom})
         if fo_disp and get_name(b['fo']) in CFG['qa']:
