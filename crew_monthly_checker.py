@@ -1,11 +1,5 @@
 # ==========================================
 # crew_monthly_checker.py
-# 버전: v3.20 (2026-12-26) — 지정한 공항에 C등급 기장이 편조되면 참고로 표시 (CTS, 2027-03-28까지)
-# 버전: v3.19 (2026-12-26) — 등급과 LV가 떨어져 표시돼도 저시정(LV) 표시가 빠지지 않게 수정, 부기장 칸에 훈련생이 먼저 표시돼도 유자격 부기장 기준으로 판정
-# 버전: v3.18 (2026-12-26) — 4인 편성·중간 합류 편조의 세이프티 경고 누락과 잘못된 위반 표시 수정, 부기장 없음/무등급 단독 편조 확인 표시 추가,
-#        조회하지 못한 날짜를 결과에 표시, 직전 조회와는 겹치는 날짜만 비교, 날짜마다 엑셀 저장
-# 버전: v3.17 (2026-12-13) — X등급 기장·부기장이 해당 칸에 혼자 편조되면 확인 필요 경고 표시 (같은 칸에 유자격자가 있으면 훈련으로 보고 제외), 기장 칸에 유자격 기장과 X가 함께 있으면 유자격 기장 기준으로 판정
-# 버전: v3.16 (2026-12-02) — 부기장 본인 기준 기장 등급 제한(foLimit side=fo) 지원
 # 버전: v3.15 (2026-11-18) — 등급 강제를 한 사람에 기간별 여러 건 지정 가능(예: C → A 순차 적용)
 # 버전: v3.14 (2026-11-18) — 기간 한정 부기장 등급 제한(foLimit) 지원
 # 버전: v3.13 (2026-10-17) — 사내심사관(dlcp)/교관(flti) 명단 최신화, 노선심사관(cp)은 dlcp로 통합
@@ -68,8 +62,8 @@ HEADLESS = False
 # 콘솔 배너(main() 상단)가 이 두 값을 그대로 출력한다.
 # 버전을 올릴 때 파일 맨 위 changelog 주석뿐 아니라 여기도 같이 바꿔야
 # 배너에 날짜가 안 밀린다 (v3.8 이전엔 배너 날짜가 하드코딩돼 있어 밀렸던 문제 수정).
-VERSION = 'v3.20'
-UPDATED = '2026-12-26'
+VERSION = 'v3.15'
+UPDATED = '2026-11-18'
 # ==========================================
 # 편조점검 규칙 로딩
 # 규칙(공항등급/세이프티명단/1000시간명단/등급강제)은 GitHub의 rules.json
@@ -119,7 +113,6 @@ CFG = {
     "hr1000Airports": set(RULES["hr1000Airports"]),
     "hr1000": set(RULES["hr1000"]),
     "captainTrainee": set(RULES.get("captainTrainee", [])),
-    "capNotice": RULES.get("capNotice", []),
 }
 
 # 월별 세이프티(FO) 불가/예외 명단 (rules.json 에서 로딩)
@@ -158,11 +151,7 @@ def ov_active(ov, d):
 
 def fo_limit_on(name, rule):
     sd = _current_schedule_date or datetime.now().strftime('%Y-%m-%d')
-    return any(e.get('name') == name and e.get('rule') == rule and e.get('side') != 'fo' and ov_active(e, sd) for e in CFG["foLimit"])
-
-def cap_limit_on(fo_name):
-    sd = _current_schedule_date or datetime.now().strftime('%Y-%m-%d')
-    return any(e.get('name') == fo_name and e.get('side') == 'fo' and ov_active(e, sd) for e in CFG["foLimit"])
+    return any(e.get('name') == name and e.get('rule') == rule and ov_active(e, sd) for e in CFG["foLimit"])
 
 def ov_for(n, sd):
     # 한 사람에 기간별 여러 건 지정 가능: 값이 dict 1개 또는 list. 해당 날짜에 유효한 것을 반환
@@ -181,9 +170,6 @@ def get_grade(s):
     if ov:
         return ov["grade"]
     return get_site_grade(s)
-
-def is_graded(n):
-    return get_grade(n) in ('A', 'B', 'C')
 
 def get_lv(s):
     m = LV_RE.match(s)
@@ -239,9 +225,9 @@ def parse_table(html):
             continue
 
         def cell_txt(c):
-            txt = re.sub(r'\s+', ' ', c.get_text(' ', strip=True))
-            # CMS HTML: 이름·등급·LV 사이 공백 제거 ("홍길동 C LV" → "홍길동CLV"). 북마클릿 cellTxt와 같은 규칙
-            txt = re.sub(r'([가-힣]) *([ABCX]) *(LV)?(?![A-Za-z])', lambda m: m[1] + m[2] + (m[3] or ''), txt)
+            txt = re.sub(r' {2,}', ' ', c.get_text(' ', strip=True))
+            # CMS HTML: 이름과 등급 사이 공백 제거 ("정병국 A" → "정병국A")
+            txt = re.sub(r'([가-힣]) ([ABCX](?:LV)?)\b', r'\1\2', txt)
             return txt
 
         cap_cell   = cell_txt(cells[0])
@@ -252,10 +238,6 @@ def parse_table(html):
         fos    = NAME_RE.findall(fo_cell)
         extras = NAME_RE.findall(extra_cell)
 
-        # 기장 칸에 여러 명이면 유자격(A/B/C) 기장을 앞으로 (X 훈련생이 먼저 표시돼도 실제 기장 기준으로 판정, 강제 등급 반영)
-        caps = sorted(caps, key=lambda n: 0 if is_graded(n) else 1)
-        # 부기장 칸도 유자격 부기장을 앞으로 (훈련생이 먼저 표시돼도 실제 부기장 기준으로 판정)
-        fos = sorted(fos, key=lambda n: 0 if is_graded(n) else 1)
         rest = ' '.join(cell_txt(cells[i]) for i in range(3, len(cells)))
 
         ordered = []
@@ -266,7 +248,7 @@ def parse_table(html):
 
         line = (' '.join(ordered) + ' ' + rest).strip()
         if line:
-            rows.append({'line': line, 'hasCap': len(caps) > 0, 'nFo': len(fos), 'capCell': caps, 'foCell': fos})
+            rows.append({'line': line, 'hasCap': len(caps) > 0, 'nFo': len(fos)})
     return rows
 
 TOKEN_RE = re.compile(
@@ -276,31 +258,8 @@ TOKEN_RE = re.compile(
     r'|([가-힣]{2,5}(?:[ABCX](?:LV)?)?)'
 )
 
-def make_legs(flights, fo, extra, fo_seat=None):
-    # foSeat: 그 레그의 부기장 칸에 있는 사람 (칸 구조를 모르면 None)
-    return [{'fl': f['fl'], 'rt': f['rt'], 'fo': fo or '', 'extra': list(extra or []),
-             'foSeat': list(fo_seat) if fo_seat is not None else None} for f in flights]
-
-def fo_eff_of(s):
-    g = get_grade(s)
-    if get_name(s) in CFG['captainTrainee'] or g == 'X':
-        return 'SKIP'
-    return g
-
-def pair_bad(cap, fo):
-    """짝에 따라 달라지는 위반이 있는지 (등급 조합, 개인별 편조 제한)"""
-    cg, fe, cn = get_grade(cap), fo_eff_of(fo), get_name(cap)
-    return ((cg == 'C' and fe != 'A') or (fe == 'C' and cg != 'A')
-            or ((cn in CFG['foAonly'] or fo_limit_on(cn, 'A')) and fe != 'A')
-            or ((cn in CFG['foABonly'] or fo_limit_on(cn, 'AB')) and fe not in ('A', 'B'))
-            or (cg == 'C' and cap_limit_on(get_name(fo))))
-
-def has_clean_pairing(caps, fos):
-    """짝을 바꾸면 모든 조가 정상이 되는 조합이 있는지"""
-    if not caps:
-        return True
-    return any(not pair_bad(caps[0], f) and has_clean_pairing(caps[1:], fos[:i] + fos[i + 1:])
-               for i, f in enumerate(fos))
+def make_legs(flights, fo, extra):
+    return [{'fl': f['fl'], 'rt': f['rt'], 'fo': fo or '', 'extra': list(extra or [])} for f in flights]
 
 def parse_blocks(row_objs):
     """행(row) 단위로 block 생성. 기장셀 없는 행은 편명 겹치는 편조에 레그 단위로 정확히 병합."""
@@ -311,7 +270,7 @@ def parse_blocks(row_objs):
         if re.match(r'^LV$', L) and merged and re.search(r'[가-힣]{2,5}[ABCX]?$', merged[-1]['line']):
             merged[-1]['line'] += L
         else:
-            merged.append({'line': L, 'hasCap': o['hasCap'], 'nFo': o.get('nFo'), 'capCell': o.get('capCell'), 'foCell': o.get('foCell')})
+            merged.append({'line': L, 'hasCap': o['hasCap'], 'nFo': o.get('nFo')})
     clean = [o for o in merged if not is_junk(o['line'])]
 
     # 각 행(line)을 하나의 block으로 파싱 (line=block 1:1), hasCap 보존
@@ -336,7 +295,7 @@ def parse_blocks(row_objs):
             else:
                 i += 1
         if names or flights:
-            blocks.append({'names': names, 'flights': flights, 'hasCap': o['hasCap'], 'nFo': o.get('nFo'), 'capCell': o.get('capCell'), 'foCell': o.get('foCell')})
+            blocks.append({'names': names, 'flights': flights, 'hasCap': o['hasCap'], 'nFo': o.get('nFo')})
 
     # 편명만 있고 이름 없는 block은 앞 block에 편명 흡수 (연속 편명 대응)
     blk2 = []
@@ -353,8 +312,7 @@ def parse_blocks(row_objs):
             fo = b['names'][1] if len(b['names']) > 1 else ''
             extra = b['names'][2:]
             mains.append({'cap': b['names'][0], 'fo': fo, 'extra': extra,
-                           'flights': b['flights'], 'legs': make_legs(b['flights'], fo, extra, b.get('foCell')),
-                           'capCell': b.get('capCell'), 'foCell': b.get('foCell'), 'row': b['names']})
+                           'flights': b['flights'], 'legs': make_legs(b['flights'], fo, extra)})
         else:
             pending.append(b)
 
@@ -366,53 +324,31 @@ def parse_blocks(row_objs):
         # FO셀/기타셀 구분: nFo 없으면(구조 미상) 기존처럼 첫 이름=FO
         n_fo = p['nFo'] if isinstance(p.get('nFo'), int) else 1
         p_fos, p_extras = p['names'][:n_fo], p['names'][n_fo:]
-        left, merged_any = {f['fl'] for f in p['flights']}, False
-        # 등급 있는 FO셀 인원 → 해당 레그 FO 교대 / 훈련생·DH(무등급·X)와 기타셀 인원 → 기존 FO 유지하고 동승자로 추가
-        fo_real = [n for n in p_fos if not is_sub(n)]
-        fo_sub = [n for n in p_fos if is_sub(n)]
-        # 가장 많이 겹치는 편조부터 붙이고, 남은 레그는 다음 편조에 붙임 (중간에 기장이 바뀌는 경우)
-        while left:
-            target, best = None, 0
-            for m in mains:
-                cnt = len(left & {f['fl'] for f in m['flights']})
-                if cnt > best:
-                    best, target = cnt, m
-            if target is None:
-                break
-            merged_any = True
-            hit = set()
+        pfl = {f['fl'] for f in p['flights']}
+        target, best = None, 0
+        for m in mains:
+            cnt = len(pfl & {f['fl'] for f in m['flights']})
+            if cnt > best:
+                best, target = cnt, m
+        if target and best > 0:
+            # 등급 있는 FO셀 인원 → 해당 레그 FO 교대 / 훈련생·DH(무등급·X)와 기타셀 인원 → 기존 FO 유지하고 동승자로 추가
+            fo_real = [n for n in p_fos if not is_sub(n)]
+            add = [n for n in p_fos if is_sub(n)] + p_extras
             for leg in target['legs']:
-                if leg['fl'] not in left:
+                if leg['fl'] not in pfl:
                     continue
-                hit.add(leg['fl'])
-                add = fo_sub + p_extras
                 if fo_real:
-                    # 기장과 부기장이 1명씩인 편조에서 교대되는 원래 부기장만 빠지고, 이미 타고 있던 사람은 유지
-                    t_fo, t_cap = target.get('foCell') or [], target.get('capCell') or []
-                    swapped = (leg['fo'] in t_fo and not is_sub(leg['fo'])
-                               and sum(map(is_graded, t_fo)) == 1 and sum(map(is_graded, t_cap)) <= 1)
-                    keep = [leg['fo']] if leg['fo'] and not swapped else []
-                    leg['extra'] = keep + leg['extra'] + fo_real[1:] + add
                     leg['fo'] = fo_real[0]
+                    leg['extra'] = fo_real[1:] + add
                 else:
-                    # 부기장 자리가 비어 있고 X가 부기장 칸에 있으면 그 레그의 부기장으로 봄
-                    if not leg['fo']:
-                        fx = next((i for i, n in enumerate(fo_sub) if get_grade(n) == 'X'), None)
-                        if fx is not None:
-                            leg['fo'] = add.pop(fx)
                     leg['extra'] = leg['extra'] + add
-                if leg['foSeat'] is not None:
-                    leg['foSeat'] = leg['foSeat'] + p_fos
-            left -= hit
             # 대표 표시값(엑셀 상단 cap/fo 요약용)
             for nm in p['names']:
                 if not target['fo']:
                     target['fo'] = nm
                 elif nm != target['fo'] and nm not in target['extra']:
                     target['extra'].append(nm)
-        if merged_any:
-            continue
-        if not all(is_sub(n) for n in p['names']) and len(p['names']) >= 2:
+        elif not all(is_sub(n) for n in p['names']) and len(p['names']) >= 2:
             fo = p['names'][1]
             extra = p['names'][2:]
             mains.append({'cap': p['names'][0], 'fo': fo, 'extra': extra,
@@ -421,28 +357,19 @@ def parse_blocks(row_objs):
             p['asSolo'] = True   # 겹치는 편조 없음 → 별도 표시
             solos.append(p)
 
-    # 4인편성 split: 기장 칸에 유자격자가 2명 이상이고 짝이 될 부기장도 2명 이상일 때만 나눔
+    # 4인편성 split
     result = []
     for m in mains:
-        cap_cell, fo_cell, row_names = m.get('capCell') or [], m.get('foCell') or [], m.get('row') or []
-        cap_gr = [n for n in cap_cell if is_graded(n)]
-        others = [n for n in row_names if n not in cap_cell and n not in fo_cell]
-        fo_gr = [n for n in fo_cell + others if is_graded(n)]
-        n_pair = min(len(cap_gr), len(fo_gr))
-        if n_pair < 2:
+        all_n = [m['cap'], m['fo']] + m['extra']
+        graded  = [n for n in all_n if get_grade(n) in ('A', 'B', 'C')]
+        nograde = [n for n in all_n if get_grade(n) not in ('A', 'B', 'C', 'X')]
+        if len(graded) >= 4:
+            result.append({'cap': graded[0], 'fo': graded[1], 'extra': nograde,
+                            'flights': m['flights'], 'legs': make_legs(m['flights'], graded[1], nograde)})
+            result.append({'cap': graded[2], 'fo': graded[3], 'extra': [],
+                            'flights': m['flights'], 'legs': make_legs(m['flights'], graded[3], [])})
+        else:
             result.append(m)
-            continue
-        cap_gr, fo_gr = cap_gr[:n_pair], fo_gr[:n_pair]
-        # 짝에 들어가지 않은 사람은 어느 조인지 알 수 없으므로 모든 조의 동승자로 봄
-        rest = [n for n in row_names if n not in cap_gr and n not in fo_gr]
-        alt = has_clean_pairing(cap_gr, fo_gr)
-        for c, f in zip(cap_gr, fo_gr):
-            # 일부 레그만 합류한 사람은 그 레그에만 추가
-            legs = [{'fl': leg['fl'], 'rt': leg['rt'], 'fo': f, 'foSeat': None,
-                     'extra': rest + [n for n in [leg['fo']] + leg['extra'] if n and n not in row_names]}
-                    for leg in m['legs']]
-            result.append({'cap': c, 'fo': f, 'extra': list(rest), 'flights': m['flights'],
-                            'legs': legs, 'pairAlt': alt and pair_bad(c, f)})
 
     for s in solos:
         if s.get('asSolo'):
@@ -460,24 +387,6 @@ def group_legs(legs):
             groups.append({'key': key, 'fo': leg['fo'], 'extra': leg['extra'],
                             'flights': [{'fl': leg['fl'], 'rt': leg['rt']}]})
     return groups
-
-def fo_seat_issue(b, leg, cap_g):
-    """부기장 자리에 유자격자가 없는 레그의 경고 문구와 대상. 문제없으면 ('', '')"""
-    seat = leg.get('foSeat')
-    if seat is None or any(is_graded(n) for n in seat) or (leg['fo'] and is_graded(leg['fo'])):
-        return '', ''
-    # C기장 관숙 편성(FO A 동승)은 정상 편성이므로 제외
-    if cap_g == 'C' and any(get_grade(n) == 'A' for n in leg['extra']):
-        return '', ''
-    x = next((n for n in seat if get_grade(n) == 'X'), None)
-    if x:
-        return 'X등급 부기장 단독 편조 (자격 미반영 의심, 확인 필요)', x
-    if seat:
-        return '무등급 부기장 단독 편조 (확인 필요)', seat[0]
-    # 기장 칸에 2명 이상이면 캡틴 훈련 등으로 보고 제외
-    if len(b.get('capCell') or []) >= 2:
-        return '', ''
-    return '부기장 없음 (확인 필요)', '-'
 
 def check(blocks, sp_ban, sp_ok):
     violations, internalV = [], []
@@ -520,41 +429,6 @@ def check(blocks, sp_ban, sp_ok):
             if lv:
                 internalV.append({'type': '참고', 'note': True, 'detail': '🌫️LV 저시정 제한',
                                    'fl': fls, 'pair': f"{get_name(raw)} ({get_grade(raw)}{lv})", 'dom': cur_dom})
-        # 기장 칸에 유자격자가 없음 → 자격 미반영 의심. 같은 칸에 유자격자가 있으면 훈련으로 보고 제외
-        cap_cell = b.get('capCell') or []
-        if cap_cell and not any(is_graded(n) for n in cap_cell):
-            solo = None
-            if any(get_grade(n) == 'X' for n in cap_cell):
-                solo = 'X등급 기장 단독 편조 (자격 미반영 의심, 확인 필요)'
-            elif b['flights']:
-                solo = '무등급 기장 단독 편조 (확인 필요)'
-            if solo:
-                internalV.append({'type':'내부위반','detail':solo,'fl':fls,'pair':f"{b['cap']}/{b['fo'] or '-'}",
-                                   'ap':'','dom':cur_dom})
-        # 부기장 자리는 레그별로 확인 (일부 레그만 합류한 사람 포함)
-        seat_runs = []
-        for leg in b.get('legs') or []:
-            h, who = fo_seat_issue(b, leg, cap_g)
-            if seat_runs and seat_runs[-1][:2] == (h, who):
-                seat_runs[-1][2].append(leg)
-            else:
-                seat_runs.append((h, who, [leg]))
-        for h, who, run_legs in seat_runs:
-            if h:
-                internalV.append({'type':'내부위반','detail':h,'fl':'/'.join(x['fl'] for x in run_legs),
-                                   'pair':f"{b['cap']}/{who}",'ap':'','dom':any(is_dom_tab(x['rt']) for x in run_legs)})
-        # 지정한 공항에 지정한 등급의 기장이 편조되면 알림 (위반 아님, 기간은 rules.json capNotice)
-        for e in CFG['capNotice']:
-            if not ov_active(e, _current_schedule_date or datetime.now().strftime('%Y-%m-%d')):
-                continue
-            nf = [f for f in b['flights'] if e['airport'] in str(f['rt'] or '').split('/')]
-            if not nf:
-                continue
-            until = f", {e['until']}까지" if e.get('until') else ''
-            for n in cap_cell or [b['cap']]:
-                if get_grade(n) == e['grade']:
-                    internalV.append({'type':'참고','note':True,'detail':f"⚠️{e['airport']} {e['grade']}등급 기장 편조 (확인 필요{until})",
-                                       'fl':'/'.join(f['fl'] for f in nf),'pair':f"{get_name(n)}({e['grade']})",'dom':cur_dom})
         if cap_n in CFG['qa']:
             internalV.append({'type':'참고','note':True,'detail':'ℹ️품질심사관','fl':fls,'pair':cap_n,'dom':cur_dom})
         if fo_disp and get_name(b['fo']) in CFG['qa']:
@@ -582,9 +456,6 @@ def check(blocks, sp_ban, sp_ok):
                 grp_fo_eff = 'SKIP'
             grp_fls = '/'.join(f['fl'] for f in grp['flights'])
             pair = f"{b['cap']}/{grp_fo or '-'}"
-            alt_msg = ' - 4인 편성, 짝 확인 필요' if b.get('pairAlt') else ''
-            # FO 없이 기장 칸의 X와 둘만 타는 캡틴 훈련이면 부기장 등급 제한을 적용하지 않음
-            is_cap_training = grp_fo_g == 'X' and grp_fo in (b.get('capCell') or [])
             grp_dom = any(is_dom_tab(f['rt']) for f in grp['flights'])
             if is_capt_trainee:
                 internalV.append({'type':'참고','note':True,'detail':'✈️기장훈련생(등급체크 제외)',
@@ -622,7 +493,7 @@ def check(blocks, sp_ban, sp_ok):
                         seen['cc'].add(ck)
                     if not ok:
                         msg = 'C기장 관숙 편성 위반(FO A 동승 필요)' if grp_fo_eff in ('SKIP', '') else 'C기장 페어링 위반'
-                        violations.append({'type':'규정위반','detail':msg + alt_msg,'fl':flt['fl'],'pair':pair,'ap':'','dom':grp_dom})
+                        violations.append({'type':'규정위반','detail':msg,'fl':flt['fl'],'pair':pair,'ap':'','dom':grp_dom})
                     for ap in (org, dst):
                         if ap in CFG['B']:
                             violations.append({'type':'규정위반','detail':'B공항 C기장 위반','fl':flt['fl'],'pair':pair,'ap':ap,'dom':grp_dom})
@@ -632,7 +503,7 @@ def check(blocks, sp_ban, sp_ok):
                 if grp_fo_eff == 'C':
                     ok2 = cap_g == 'A'
                     if not ok2:
-                        violations.append({'type':'규정위반','detail':'C부기장 페어링 위반' + alt_msg,'fl':flt['fl'],'pair':pair,'ap':'','dom':grp_dom})
+                        violations.append({'type':'규정위반','detail':'C부기장 페어링 위반','fl':flt['fl'],'pair':pair,'ap':'','dom':grp_dom})
                     for ap in (org, dst):
                         if ap and ap not in CFG['A'] and ap not in CFG['B'] and ap not in CFG['C']:
                             violations.append({'type':'규정위반','detail':'C부기장 분류외 공항 위반','fl':flt['fl'],'pair':pair,'ap':ap,'dom':grp_dom})
@@ -645,9 +516,6 @@ def check(blocks, sp_ban, sp_ok):
                             violations.append({'type':'규정위반','detail':'A공항 기장 등급 위반','fl':flt['fl'],'pair':pair,'ap':ap,'dom':grp_dom})
                         if not fok:
                             violations.append({'type':'규정위반','detail':'A공항 부기장 등급 위반','fl':flt['fl'],'pair':pair,'ap':ap,'dom':grp_dom})
-                    if ap and cap_g != 'C' and ap not in CFG['A'] and ap not in CFG['B'] and ap not in CFG['C']:
-                        internalV.append({'type':'참고','note':True,'detail':'ℹ️분류외 공항 운항 (공항 등급표 확인 필요)',
-                                           'fl':grp_fls,'pair':f"{b['cap']} ({ap})",'dom':grp_dom})
                     if ap == 'CXR' and cap_n in CFG['cxrBan']:
                         internalV.append({'type':'내부위반','detail':'CXR 금지','fl':flt['fl'],'pair':b['cap'],'ap':'','dom':grp_dom})
                     if ap == 'DAD' and cap_n in CFG['dadBan']:
@@ -660,14 +528,12 @@ def check(blocks, sp_ban, sp_ok):
                             internalV.append({'type':'참고','note':True,'detail':'🛫생지공항(1000hr↑) 정상',
                                                'fl':grp_fls,'pair':f"{b['cap']} ({ap})",'dom':grp_dom})
 
-                if not is_cap_training and (cap_n in CFG['foAonly'] or fo_limit_on(cap_n, 'A')):
+                if cap_n in CFG['foAonly'] or fo_limit_on(cap_n, 'A'):
                     if grp_fo_eff != 'A':
-                        internalV.append({'type':'내부위반','detail':f'{cap_n} FO제한위반{alt_msg}','fl':flt['fl'],'pair':grp_fo,'ap':'','dom':grp_dom})
-                if grp_fo_n and cap_g == 'C' and cap_limit_on(grp_fo_n):
-                    internalV.append({'type':'내부위반','detail':f'{grp_fo_n} 기장제한위반(B 이상 기장과 편조){alt_msg}','fl':flt['fl'],'pair':b['cap'],'ap':'','dom':grp_dom})
-                if not is_cap_training and (cap_n in CFG['foABonly'] or fo_limit_on(cap_n, 'AB')):
+                        internalV.append({'type':'내부위반','detail':f'{cap_n} FO제한위반','fl':flt['fl'],'pair':grp_fo,'ap':'','dom':grp_dom})
+                if cap_n in CFG['foABonly'] or fo_limit_on(cap_n, 'AB'):
                     if grp_fo_eff not in ('A', 'B'):
-                        internalV.append({'type':'내부위반','detail':f'{cap_n} FO제한위반{alt_msg}','fl':flt['fl'],'pair':grp_fo,'ap':'','dom':grp_dom})
+                        internalV.append({'type':'내부위반','detail':f'{cap_n} FO제한위반','fl':flt['fl'],'pair':grp_fo,'ap':'','dom':grp_dom})
 
             if grp_fo_g == 'X':
                 internalV.append({'type':'참고','note':True,'detail':'DH/훈련','fl':grp_fls,'pair':grp_fo_n,'dom':grp_dom})
@@ -683,16 +549,7 @@ def check(blocks, sp_ban, sp_ok):
                     internalV.append({'type':'참고','note':True,'detail':'DH/훈련','fl':grp_fls,
                                        'pair':','.join(get_name(e) for e in gx),'dom':grp_dom})
 
-    # 같은 참고 표시는 한 번만 남김 (4인 편성에서 동승자가 두 조에 모두 붙는 경우 등)
-    seen_note, uniq = set(), []
-    for v in internalV:
-        if v.get('note'):
-            k = (v['detail'], v['fl'], v['pair'])
-            if k in seen_note:
-                continue
-            seen_note.add(k)
-        uniq.append(v)
-    return violations, uniq, len(fl_set), len(ferry_set)
+    return violations, internalV, len(fl_set), len(ferry_set)
 
 def _registry_desktop_path():
     """Windows 레지스트리에 기록된 실제 바탕화면 경로를 읽는다.
@@ -738,10 +595,9 @@ def get_desktop_path():
     except NameError:
         return os.getcwd()
 
-def record_and_compare(year, month, total_flights, total_ferry, daily):
+def record_and_compare(year, month, total_flights, total_ferry):
     """이번 조회 결과를 이력 파일에 기록하고, 같은 달의 직전 조회와 비교한다.
     기안 등에 '예정 대비 실제 변동(비운항/다이버트 페리 등)'을 참고자료로 쓰기 위함.
-    daily: {'YYYY-MM-DD': [편수, 페리편수]}. 조회 기간이 달라도 두 번 모두 조회된 날짜끼리만 비교한다.
     이력 파일 저장/읽기가 실패해도 조회 자체에는 영향 주지 않는다."""
     hist_path = os.path.join(get_desktop_path(), '편조점검_이력.json')
     key = f"{year}-{month:02d}"
@@ -756,17 +612,11 @@ def record_and_compare(year, month, total_flights, total_ferry, daily):
     diff_msg = None
     if prev_list:
         prev = prev_list[-1]
-        prev_daily = prev.get('daily') or {}
-        common = sorted(set(prev_daily) & set(daily))
-        if common:
-            d_fl = sum(daily[d][0] - prev_daily[d][0] for d in common)
-            d_fr = sum(daily[d][1] - prev_daily[d][1] for d in common)
-            sgn = lambda n: f"+{n}" if n >= 0 else str(n)
-            diff_msg = (f"지난 조회({prev.get('timestamp','?')}) 대비 총편수 {sgn(d_fl)}편, 페리 {sgn(d_fr)}편 "
-                        f"(두 번 모두 조회된 {int(common[0][-2:])}일~{int(common[-1][-2:])}일 중 {len(common)}일 기준)")
-        else:
-            diff_msg = (f"지난 조회({prev.get('timestamp','?')})와 겹치는 날짜별 기록이 없어 비교하지 않음 "
-                        f"(다음 조회부터 비교됩니다)")
+        d_fl = total_flights - prev.get('total_flights', total_flights)
+        d_fr = total_ferry - prev.get('total_ferry', total_ferry)
+        sgn = lambda n: f"+{n}" if n >= 0 else str(n)
+        diff_msg = (f"지난 조회({prev.get('timestamp','?')}) 대비 "
+                    f"총편수 {sgn(d_fl)}편, 페리 {sgn(d_fr)}편")
     else:
         diff_msg = "이번 달 첫 조회 기록 (다음 조회부터 직전 대비 증감이 표시됩니다)"
 
@@ -774,7 +624,6 @@ def record_and_compare(year, month, total_flights, total_ferry, daily):
         'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M'),
         'total_flights': total_flights,
         'total_ferry': total_ferry,
-        'daily': daily,
     })
     history[key] = prev_list[-12:]  # 달마다 최근 12회까지만 보관
     try:
@@ -783,16 +632,7 @@ def record_and_compare(year, month, total_flights, total_ferry, daily):
         pass  # 저장 실패해도(파일 잠김 등) 조회 결과 자체는 정상 반환
     return diff_msg
 
-def is_real(v):
-    return not v.get('note', False)
-
-def count_issue_days(all_results):
-    """규정위반이나 내부위반이 있는 날짜 수 (참고 표시만 있는 날은 제외)"""
-    return sum(1 for _, vs, ivs in all_results if vs or any(is_real(v) for v in ivs))
-
-def save_excel(all_results, year, month, total_flights=0, total_ferry=0, skipped=None, out_path=None):
-    """skipped: [(날짜, 사유)] 조회하지 못한 날짜"""
-    skipped = skipped or []
+def save_excel(all_results, year, month, total_flights=0, total_ferry=0):
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = f"{year}년{month:02d}월_위반사항"
@@ -874,7 +714,7 @@ def save_excel(all_results, year, month, total_flights=0, total_ferry=0, skipped
                 total_i += 1
 
     if row_idx == 2:
-        ws.cell(2, 1, '⚠️ 조회된 날짜에는 위반사항 없음 (조회하지 못한 날짜는 요약 시트 확인)' if skipped else '✅ 위반사항 없음')
+        ws.cell(2, 1, '✅ 위반사항 없음')
         ws.cell(2, 1).font = Font(name='맑은 고딕', bold=True, color='4ADE80', size=11)
     else:
         ws.auto_filter.ref = f"A1:{ws.cell(1, len(headers)).column_letter}{row_idx - 1}"
@@ -888,7 +728,7 @@ def save_excel(all_results, year, month, total_flights=0, total_ferry=0, skipped
     ws2['A4'] = '  - 페리(F) 편수'
     ws2['B4'] = total_ferry
     ws2['A5'] = '위반 발생일수'
-    ws2['B5'] = count_issue_days(all_results)
+    ws2['B5'] = len(all_results)
     ws2['A6'] = '규정위반 건수'
     ws2['B6'] = total_v
     ws2['B6'].font = Font(color='FF6B6B' if total_v else '4ADE80', bold=True)
@@ -897,35 +737,17 @@ def save_excel(all_results, year, month, total_flights=0, total_ferry=0, skipped
     ws2['B7'].font = Font(color='FFD166' if total_i else '4ADE80', bold=True)
     ws2['A8'] = '생성일시'
     ws2['B8'] = datetime.now().strftime('%Y-%m-%d %H:%M')
-    ws2['A9'] = '조회 못 한 날짜'
-    ws2['B9'] = len(skipped)
-    ws2['B9'].font = Font(color='FF6B6B' if skipped else '4ADE80', bold=True)
-    for i, (d, why) in enumerate(skipped):
-        ws2.cell(10 + i, 1, d)
-        ws2.cell(10 + i, 2, why)
     ws2.column_dimensions['A'].width = 18
     ws2.column_dimensions['B'].width = 20
     default_font = Font(name='맑은 고딕', size=11)
-    for row in ws2.iter_rows(min_row=3, max_row=9 + len(skipped)):
+    for row in ws2.iter_rows(min_row=3, max_row=8):
         for cell in row:
             if not cell.font or not cell.font.name:
                 cell.font = default_font
 
-    if out_path is None:
-        out_path = os.path.join(get_desktop_path(), f"편조점검_{year}{month:02d}.xlsx")
+    out_path = os.path.join(get_desktop_path(), f"편조점검_{year}{month:02d}.xlsx")
     wb.save(out_path)
     return out_path, total_v, total_i
-
-def resolve_out_path(year, month):
-    """결과 파일 경로. 같은 이름의 파일이 엑셀에서 열려 있으면 시각을 붙인 새 이름을 쓴다."""
-    path = os.path.join(get_desktop_path(), f"편조점검_{year}{month:02d}.xlsx")
-    if os.path.isfile(path):
-        try:
-            with open(path, 'r+b'):
-                pass
-        except OSError:
-            path = path[:-5] + datetime.now().strftime('_%H%M%S') + '.xlsx'
-    return path
 
 def get_target_month():
     """이번 달 / 다음 달 선택 팝업"""
@@ -982,21 +804,6 @@ async def main():
         all_results = []
         total_flights = 0
         total_ferry = 0
-        daily = {}      # 날짜별 편수 (직전 조회와 비교용)
-        skipped = []    # 조회하지 못한 날짜와 사유
-        out_path = resolve_out_path(year, month)
-
-        def save_progress():
-            # 날짜마다 저장해 중간에 멈춰도 그때까지의 결과가 남게 함
-            nonlocal out_path
-            for _ in range(2):
-                try:
-                    save_excel(all_results, year, month, total_flights, total_ferry, skipped, out_path)
-                    return
-                except OSError as e:
-                    err = e
-                    out_path = resolve_out_path(year, month)
-            print(f'   ⚠️ 중간 저장 실패: {err}')
 
         for day in range(start_day, last_day + 1):
             global _current_schedule_date
@@ -1026,15 +833,12 @@ async def main():
 
                 if not row_objs:
                     print('데이터 없음 (스킵)')
-                    skipped.append((date_str, '데이터 없음'))
-                    save_progress()
                     continue
 
                 blocks = parse_blocks(row_objs)
                 violations, internalV, daily_total, daily_ferry = check(blocks, sp_ban, sp_ok)
                 total_flights += daily_total
                 total_ferry += daily_ferry
-                daily[_current_schedule_date] = [daily_total, daily_ferry]
                 ferry_txt = f", 페리 {daily_ferry}편" if daily_ferry else ''
 
                 if violations or internalV:
@@ -1052,55 +856,31 @@ async def main():
                 else:
                     print(f'✅ 이상없음 (총 {daily_total}편{ferry_txt})')
 
-                save_progress()
                 await page.wait_for_timeout(1200)
 
             except PWTimeout:
                 print('⏱️ 타임아웃 (스킵)')
-                if _current_schedule_date not in daily:
-                    skipped.append((date_str, '타임아웃'))
-                    save_progress()
             except Exception as e:
                 print(f'💥 오류: {e}')
-                if _current_schedule_date not in daily:
-                    why = re.sub(r'\x1b\[[0-9;]*m|[\x00-\x1f]', ' ', str(e))[:100]
-                    skipped.append((date_str, f'오류: {why}'))
-                    save_progress()
 
         await browser.close()
 
-    diff_msg = record_and_compare(year, month, total_flights, total_ferry, daily)
-
-    def print_skipped():
-        if skipped:
-            print(f'\n⚠️  조회하지 못한 날짜 {len(skipped)}일 (점검되지 않았으니 따로 확인 필요)')
-            for d, why in skipped:
-                print(f'    {d}: {why}')
-
     if not all_results:
-        if skipped:
-            print(f'\n⚠️  {year}년 {month:02d}월: 조회된 날짜에는 위반사항 없음')
-        else:
-            print(f'\n✅ {year}년 {month:02d}월 전체 위반사항 없음')
+        diff_msg = record_and_compare(year, month, total_flights, total_ferry)
+        print(f'\n✅ {year}년 {month:02d}월 전체 위반사항 없음')
         print(f'   ✈️  이번 달 총 운항편수: {total_flights}편 (페리 {total_ferry}편 포함)')
         print(f'   📊 {diff_msg}')
-        print_skipped()
         input('\n엔터 누르면 종료...')
         return
 
-    try:
-        out_path, total_v, total_i = save_excel(all_results, year, month, total_flights, total_ferry, skipped, out_path)
-    except OSError:
-        # 조회 중에 결과 파일을 열어 둔 경우 새 이름으로 저장
-        out_path, total_v, total_i = save_excel(all_results, year, month, total_flights, total_ferry, skipped,
-                                                resolve_out_path(year, month))
+    diff_msg = record_and_compare(year, month, total_flights, total_ferry)
+    out_path, total_v, total_i = save_excel(all_results, year, month, total_flights, total_ferry)
     print(f'\n{"="*50}')
-    print(f'✅ 조회 완료: {count_issue_days(all_results)}일 위반 발생 ({start_day}일~{last_day}일)')
+    print(f'✅ 조회 완료: {len(all_results)}일 위반 발생 ({start_day}일~{last_day}일)')
     print(f'   ✈️  이번 달 총 운항편수: {total_flights}편 (페리 {total_ferry}편 포함)')
     print(f'   📊 {diff_msg}')
     print(f'   🚨 규정위반: {total_v}건')
     print(f'   ⚠️  내부위반: {total_i}건')
-    print_skipped()
     print(f'\n저장 완료: {out_path}')
     try:
         os.startfile(out_path)  # 저장 위치를 못 찾아 헤매지 않도록 자동으로 열어줌

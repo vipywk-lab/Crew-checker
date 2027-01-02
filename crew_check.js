@@ -31,13 +31,42 @@
   }
   var TB=pickTable(tables);
   if(!TB){alert('편조 데이터를 찾을 수 없습니다.\n스케줄 페이지(CrewPairList.php)가 맞는지 확인해주세요.');return;}
+  var rows=[];
+  TB.querySelectorAll('tr').forEach(function(tr){
+    var cells=tr.cells;
+    if(!cells||cells.length<3){
+      var t=tr.textContent.replace(/[\t\n\r]+/g,' ').replace(/ {2,}/g,' ').trim();
+      if(t)rows.push({line:t,hasCap:true});
+      return;
+    }
+    var cellTxt=function(c){return c.textContent.replace(/[\t\n\r]+/g,' ').replace(/ {2,}/g,' ').trim();};
+    var capCell=cellTxt(cells[0]),foCell=cellTxt(cells[1]),extraCell=cells.length>2?cellTxt(cells[2]):'';
+    var nameRe=/[가-힣]{2,5}([ABCX](LV)?)?/g,m;
+    var caps=[],fos=[],extras=[];
+    while((m=nameRe.exec(capCell))!==null)caps.push(m[0]);
+    nameRe.lastIndex=0;
+    while((m=nameRe.exec(foCell))!==null)fos.push(m[0]);
+    nameRe.lastIndex=0;
+    while((m=nameRe.exec(extraCell))!==null)extras.push(m[0]);
+    var rest='';
+    for(var i=3;i<cells.length;i++)rest+=' '+cellTxt(cells[i]);
+    var ordered=[],maxLen=Math.max(caps.length,fos.length);
+    for(var k=0;k<maxLen;k++){
+      if(k<caps.length)ordered.push(caps[k]);
+      if(k<fos.length)ordered.push(fos[k]);
+    }
+    ordered=ordered.concat(extras);
+    var line=(ordered.join(' ')+rest).trim();
+    if(line)rows.push({line:line,hasCap:caps.length>0,nFo:fos.length});
+  });
+  if(!rows.length){alert('편조 데이터를 찾을 수 없습니다.');return;}
+  var raw=rows;
   var dm=location.href.match(/d=(\d{4}-\d{2}-\d{2})/);
-  var VERSION='v55';
-  var UPDATED='2026-12-26';
-  // 날짜를 고르지 않은 화면은 오늘(KST) 기준으로 판정
-  var scheduleDate=dm?dm[1]:new Date(Date.now()+9*3600*1000).toISOString().slice(0,10);
-  var date=scheduleDate.replace(/-/g,'/')+(dm?'':' (날짜 미선택, 오늘 기준)');
-  var ym=scheduleDate.slice(0,7);
+  var VERSION='v46';
+  var UPDATED='2026-11-18';
+  var date=dm?dm[1].replace(/-/g,'/'):'날짜미상';
+  var ym=dm?dm[1].slice(0,7):'';
+  var scheduleDate=dm?dm[1]:new Date().toISOString().slice(0,10);
 
   var CFG={
     A:new Set(RULES.airports.A),
@@ -55,66 +84,19 @@
     gradeOverride:new Map(Object.keys(RULES.gradeOverride||{}).map(function(k){return [k,RULES.gradeOverride[k]];})),
     hr1000Airports:new Set(RULES.hr1000Airports),
     hr1000:new Set(RULES.hr1000),
-    captainTrainee:new Set(RULES.captainTrainee||[]),
-    capNotice:(RULES.capNotice||[])
+    captainTrainee:new Set(RULES.captainTrainee||[])
   };
-  CFG.capABfo=new Set();
-  (RULES.foLimit||[]).forEach(function(e){if(!ovActive(e,scheduleDate))return;if(e.side==='fo')CFG.capABfo.add(e.name);else(e.rule==='A'?CFG.foAonly:CFG.foABonly).add(e.name);});
+  (RULES.foLimit||[]).forEach(function(e){if(ovActive(e,scheduleDate))(e.rule==='A'?CFG.foAonly:CFG.foABonly).add(e.name);});
   var SP_BY_MONTH=RULES.safetyByMonth;
   var _mk=Object.keys(SP_BY_MONTH).sort();
-  var spKey = SP_BY_MONTH[ym] ? ym
-            : (_mk.filter(function(k){return k<=ym;}).pop()||_mk[0]);
+  var spKey = !ym ? _mk[_mk.length-1]
+            : (SP_BY_MONTH[ym] ? ym
+            : (_mk.filter(function(k){return k<=ym;}).pop()||_mk[0]));
   var spSel=SP_BY_MONTH[spKey];
   CFG.spBan=new Set(spSel.ban);
   CFG.spOK=new Set(spSel.ok);
   var spMonthLabel=spKey.replace('-','.')+' 기준';
-  var spMissing=!SP_BY_MONTH[ym]; // 조회월 명단이 rules.json에 아직 없음 → 이전 달 명단으로 대체 중
-  var rows=[];
-  TB.querySelectorAll('tr').forEach(function(tr){
-    var cells=tr.cells;
-    if(!cells||cells.length<3){
-      var t=tr.textContent.replace(/[\t\n\r]+/g,' ').replace(/ {2,}/g,' ').trim();
-      if(t)rows.push({line:t,hasCap:true});
-      return;
-    }
-    // 태그가 다른 글자는 띄어서 읽음 (등급 없는 이름이 다음 이름과 붙어 읽히지 않게)
-    var nodeTxt=function(n){
-      if(n.nodeType===3)return n.nodeValue;
-      if(n.nodeType!==1||/^(SCRIPT|STYLE)$/i.test(n.nodeName))return '';
-      return Array.prototype.map.call(n.childNodes,nodeTxt).join(' ');
-    };
-    // 이름·등급·LV 사이 공백 제거 ("홍길동 C LV" → "홍길동CLV"). 월간조회 cell_txt와 같은 규칙
-    var cellTxt=function(c){
-      return nodeTxt(c).replace(/\s+/g,' ')
-        .replace(/([가-힣]) *([ABCX]) *(LV)?(?![A-Za-z])/g,function(_,n,g,lv){return n+g+(lv||'');}).trim();
-    };
-    var capCell=cellTxt(cells[0]),foCell=cellTxt(cells[1]),extraCell=cells.length>2?cellTxt(cells[2]):'';
-    var nameRe=/[가-힣]{2,5}([ABCX](LV)?)?/g,m;
-    var caps=[],fos=[],extras=[];
-    while((m=nameRe.exec(capCell))!==null)caps.push(m[0]);
-    nameRe.lastIndex=0;
-    while((m=nameRe.exec(foCell))!==null)fos.push(m[0]);
-    nameRe.lastIndex=0;
-    while((m=nameRe.exec(extraCell))!==null)extras.push(m[0]);
-    // 기장 칸에 여러 명이면 유자격(A/B/C) 기장을 앞으로 (X 훈련생이 먼저 표시돼도 실제 기장 기준으로 판정, 강제 등급 반영)
-    var capRank=function(n){return isGraded(n)?0:1;};
-    var byRank=function(a){return a.map(function(n,i){return[n,i];}).sort(function(x,y){return capRank(x[0])-capRank(y[0])||x[1]-y[1];}).map(function(x){return x[0];});};
-    caps=byRank(caps);
-    // 부기장 칸도 유자격 부기장을 앞으로 (훈련생이 먼저 표시돼도 실제 부기장 기준으로 판정)
-    fos=byRank(fos);
-    var rest='';
-    for(var i=3;i<cells.length;i++)rest+=' '+cellTxt(cells[i]);
-    var ordered=[],maxLen=Math.max(caps.length,fos.length);
-    for(var k=0;k<maxLen;k++){
-      if(k<caps.length)ordered.push(caps[k]);
-      if(k<fos.length)ordered.push(fos[k]);
-    }
-    ordered=ordered.concat(extras);
-    var line=(ordered.join(' ')+rest).trim();
-    if(line)rows.push({line:line,hasCap:caps.length>0,nFo:fos.length,capCell:caps,foCell:fos});
-  });
-  if(!rows.length){alert('편조 데이터를 찾을 수 없습니다.');return;}
-  var raw=rows;
+  var spMissing=!!ym&&!SP_BY_MONTH[ym]; // 조회월 명단이 rules.json에 아직 없음 → 이전 달 명단으로 대체 중
   var KR=new Set(RULES.koreanAirports);
   function isDom(rt){var p=String(rt||'').split('/');return KR.has(p[0])&&KR.has(p[1]);}
   var WATCH=new Set(RULES.watchAirports||[]);
@@ -140,28 +122,7 @@
     if(ov)return ov.grade;
     return getSiteGrade(s);
   }
-  function isGraded(n){return['A','B','C'].includes(getGrade(n));}
   function isJunk(s){return /^\d{1,2}\/\d{1,2}/.test(s)||/편조/.test(s)||/점검/.test(s)||s.length===0;}
-
-  function foEffOf(s){
-    var g=getGrade(s);
-    if(CFG.captainTrainee.has(getName(s))||g==='X')return 'SKIP';
-    return g;
-  }
-  // 짝에 따라 달라지는 위반이 있는지 (등급 조합, 개인별 편조 제한)
-  function pairBad(cap,fo){
-    var cg=getGrade(cap),fe=foEffOf(fo),cn=getName(cap);
-    return(cg==='C'&&fe!=='A')||(fe==='C'&&cg!=='A')
-      ||(CFG.foAonly.has(cn)&&fe!=='A')||(CFG.foABonly.has(cn)&&!['A','B'].includes(fe))
-      ||(CFG.capABfo.has(getName(fo))&&cg==='C');
-  }
-  // 짝을 바꾸면 모든 조가 정상이 되는 조합이 있는지
-  function hasCleanPairing(caps,fos){
-    if(!caps.length)return true;
-    return fos.some(function(f,i){
-      return !pairBad(caps[0],f)&&hasCleanPairing(caps.slice(1),fos.slice(0,i).concat(fos.slice(i+1)));
-    });
-  }
 
   function parse(rowObjs){
     // LV 단독 라인은 앞 행 마지막 이름에 병합
@@ -170,7 +131,7 @@
       var L=o.line;
       if(/^LV$/.test(L)&&merged.length>0&&/[가-힣]{2,5}[ABCX]?$/.test(merged[merged.length-1].line)){
         merged[merged.length-1].line+=L;
-      }else merged.push({line:L,hasCap:o.hasCap,nFo:o.nFo,capCell:o.capCell,foCell:o.foCell});
+      }else merged.push({line:L,hasCap:o.hasCap,nFo:o.nFo});
     });
     var clean=merged.filter(function(o){return !isJunk(o.line);});
     // 각 행(line)을 하나의 block으로 파싱 (line=block 1:1), hasCap 보존
@@ -191,7 +152,7 @@
           if(i<N&&typed[i].t==='route'){var r=typed[i].v;i++;while(i<N&&typed[i].t==='time')i++;flights.push({fl:f,rt:r});}
         }else i++;
       }
-      if(names.length||flights.length)blocks.push({names:names,flights:flights,hasCap:o.hasCap,nFo:o.nFo,capCell:o.capCell,foCell:o.foCell});
+      if(names.length||flights.length)blocks.push({names:names,flights:flights,hasCap:o.hasCap,nFo:o.nFo});
     });
     // 편명만 있고 이름 없는 block은 앞 block에 편명 흡수 (연속 편명 대응)
     var blk2=[];
@@ -201,12 +162,11 @@
       }else if(b.names.length)blk2.push(b);
     });
     // 분류: 기장셀 있는 행 → main / 기장셀 없는 행 → pending(부분합류 후보)
-    // foSeat: 그 레그의 부기장 칸에 있는 사람 (칸 구조를 모르면 null)
-    function mkLegs(flights,fo,extra,foSeat){return flights.map(function(f){return{fl:f.fl,rt:f.rt,fo:fo||'',extra:(extra||[]).slice(),foSeat:foSeat?foSeat.slice():null};});}
+    function mkLegs(flights,fo,extra){return flights.map(function(f){return{fl:f.fl,rt:f.rt,fo:fo||'',extra:(extra||[]).slice()};});}
     var mains=[],pending=[],solos=[];
     blk2.forEach(function(b){
       if(b.hasCap)mains.push({cap:b.names[0],fo:b.names[1]||'',extra:b.names.slice(2),flights:b.flights,
-        legs:mkLegs(b.flights,b.names[1],b.names.slice(2),b.foCell),capCell:b.capCell,foCell:b.foCell,row:b.names});
+        legs:mkLegs(b.flights,b.names[1],b.names.slice(2))});
       else pending.push(b);
     });
     // 부분합류 병합: 기장 없는 행을 편명 겹치는 편조에 붙임 (레그 단위로 정확히 담당자 반영)
@@ -215,75 +175,40 @@
       // FO셀/기타셀 구분: nFo 없으면(구조 미상) 기존처럼 첫 이름=FO
       var nFo=(typeof p.nFo==='number')?p.nFo:1;
       var pFos=p.names.slice(0,nFo),pExtras=p.names.slice(nFo);
-      var left=new Set(p.flights.map(function(f){return f.fl;})),merged=false;
-      // 등급 있는 FO셀 인원 → 해당 레그 FO 교대 / 훈련생·DH(무등급·X)와 기타셀 인원 → 기존 FO 유지하고 동승자로 추가
-      var foReal=pFos.filter(function(n){return !isSub(n);});
-      var foSub=pFos.filter(isSub);
-      // 가장 많이 겹치는 편조부터 붙이고, 남은 레그는 다음 편조에 붙임 (중간에 기장이 바뀌는 경우)
-      while(left.size){
-        var target=null,best=0;
-        mains.forEach(function(m){
-          var mfl=new Set(m.flights.map(function(f){return f.fl;})),cnt=0;
-          left.forEach(function(f){if(mfl.has(f))cnt++;});
-          if(cnt>best){best=cnt;target=m;}
-        });
-        if(!target)break;
-        merged=true;
-        var hit=new Set();
+      var pfl=new Set(p.flights.map(function(f){return f.fl;})),target=null,best=0;
+      mains.forEach(function(m){
+        var mfl=new Set(m.flights.map(function(f){return f.fl;})),cnt=0;
+        pfl.forEach(function(f){if(mfl.has(f))cnt++;});
+        if(cnt>best){best=cnt;target=m;}
+      });
+      if(target&&best>0){
+        // 등급 있는 FO셀 인원 → 해당 레그 FO 교대 / 훈련생·DH(무등급·X)와 기타셀 인원 → 기존 FO 유지하고 동승자로 추가
+        var foReal=pFos.filter(function(n){return !isSub(n);});
+        var add=pFos.filter(isSub).concat(pExtras);
         target.legs.forEach(function(leg){
-          if(!left.has(leg.fl))return;
-          hit.add(leg.fl);
-          var add=foSub.concat(pExtras);
-          if(foReal.length){
-            // 기장과 부기장이 1명씩인 편조에서 교대되는 원래 부기장만 빠지고, 이미 타고 있던 사람은 유지
-            var swapped=(target.foCell||[]).indexOf(leg.fo)>=0&&!isSub(leg.fo)
-              &&(target.foCell||[]).filter(isGraded).length===1&&(target.capCell||[]).filter(isGraded).length<=1;
-            var keep=leg.fo&&!swapped?[leg.fo]:[];
-            leg.extra=keep.concat(leg.extra,foReal.slice(1),add);
-            leg.fo=foReal[0];
-          }else{
-            // 부기장 자리가 비어 있고 X가 부기장 칸에 있으면 그 레그의 부기장으로 봄
-            if(!leg.fo){
-              var fx=add.findIndex(function(n,i){return i<foSub.length&&getGrade(n)==='X';});
-              if(fx>=0)leg.fo=add.splice(fx,1)[0];
-            }
-            leg.extra=leg.extra.concat(add);
-          }
-          if(leg.foSeat)leg.foSeat=leg.foSeat.concat(pFos);
+          if(!pfl.has(leg.fl))return;
+          if(foReal.length){leg.fo=foReal[0];leg.extra=foReal.slice(1).concat(add);}
+          else leg.extra=leg.extra.concat(add);
         });
-        hit.forEach(function(f){left.delete(f);});
         p.names.forEach(function(nm){ // 대표 표시값
           if(!target.fo)target.fo=nm;
           else if(nm!==target.fo&&target.extra.indexOf(nm)<0)target.extra.push(nm);
         });
-      }
-      if(merged)return;
-      if(!p.names.every(isSub)&&p.names.length>=2){
+      }else if(!p.names.every(isSub)&&p.names.length>=2){
         mains.push({cap:p.names[0],fo:p.names[1],extra:p.names.slice(2),flights:p.flights,
           legs:mkLegs(p.flights,p.names[1],p.names.slice(2))});
       }else{p.asSolo=true;solos.push(p);} // 겹치는 편조 없음 → 별도 표시
     });
-    // 4인편성 split: 기장 칸에 유자격자가 2명 이상이고 짝이 될 부기장도 2명 이상일 때만 나눔
+    // 4인편성 split
     var result=[];
     mains.forEach(function(m){
-      var capGr=(m.capCell||[]).filter(isGraded);
-      var rowNames=m.row||[];
-      var others=rowNames.filter(function(n){return(m.capCell||[]).indexOf(n)<0&&(m.foCell||[]).indexOf(n)<0;});
-      var foGr=(m.foCell||[]).concat(others).filter(isGraded);
-      var nPair=Math.min(capGr.length,foGr.length);
-      if(nPair<2){result.push(m);return;}
-      capGr=capGr.slice(0,nPair);foGr=foGr.slice(0,nPair);
-      // 짝에 들어가지 않은 사람은 어느 조인지 알 수 없으므로 모든 조의 동승자로 봄
-      var rest=rowNames.filter(function(n){return capGr.indexOf(n)<0&&foGr.indexOf(n)<0;});
-      var alt=hasCleanPairing(capGr,foGr);
-      capGr.forEach(function(c,i){
-        result.push({cap:c,fo:foGr[i],extra:rest.slice(),flights:m.flights,pairAlt:alt&&pairBad(c,foGr[i]),
-          legs:m.legs.map(function(leg){
-            // 일부 레그만 합류한 사람은 그 레그에만 추가
-            var add=[leg.fo].concat(leg.extra).filter(function(n){return n&&rowNames.indexOf(n)<0;});
-            return{fl:leg.fl,rt:leg.rt,fo:foGr[i],extra:rest.concat(add),foSeat:null};
-          })});
-      });
+      var all=[m.cap,m.fo].concat(m.extra);
+      var graded=all.filter(function(n){return['A','B','C'].includes(getGrade(n));});
+      var nograde=all.filter(function(n){return!['A','B','C'].includes(getGrade(n))&&getGrade(n)!=='X';});
+      if(graded.length>=4){
+        result.push({cap:graded[0],fo:graded[1],extra:nograde,flights:m.flights,legs:mkLegs(m.flights,graded[1],nograde)});
+        result.push({cap:graded[2],fo:graded[3],extra:[],flights:m.flights,legs:mkLegs(m.flights,graded[3],[])});
+      }else result.push(m);
     });
     solos.forEach(function(s){
       if(s.asSolo)result.push({isSolo:true,names:s.names,flights:s.flights});
@@ -301,20 +226,6 @@
       else groups.push({key:key,fo:leg.fo,extra:leg.extra,flights:[{fl:leg.fl,rt:leg.rt}]});
     });
     return groups;
-  }
-
-  // 부기장 자리에 유자격자가 없는 레그의 경고 문구. 문제없으면 h가 빈 문자열
-  function foSeatIssue(b,leg,capG){
-    var none={h:'',who:''},seat=leg.foSeat;
-    if(!seat||seat.some(isGraded)||(leg.fo&&isGraded(leg.fo)))return none;
-    // C기장 관숙 편성(FO A 동승)은 정상 편성이므로 제외
-    if(capG==='C'&&leg.extra.some(function(n){return getGrade(n)==='A';}))return none;
-    var x=seat.filter(function(n){return getGrade(n)==='X';})[0];
-    if(x)return{h:'X등급 부기장 단독 편조 (자격 미반영 의심, 확인 필요)',who:x};
-    if(seat.length)return{h:'무등급 부기장 단독 편조 (확인 필요)',who:seat[0]};
-    // 기장 칸에 2명 이상이면 캡틴 훈련 등으로 보고 제외
-    if((b.capCell||[]).length>=2)return none;
-    return{h:'부기장 없음 (확인 필요)',who:'-'};
   }
 
   function check(blocks){
@@ -355,31 +266,6 @@
         }
         if(hasLV(raw))sp('🌫️LV 저시정 제한',fls,getName(raw)+' ('+getGrade(raw)+'LV)');
       });
-      // 기장 칸에 유자격자가 없음 → 자격 미반영 의심. 같은 칸에 유자격자가 있으면 훈련으로 보고 제외
-      var capCell=b.capCell||[];
-      if(capCell.length&&!capCell.some(isGraded)){
-        if(capCell.some(function(n){return getGrade(n)==='X';}))
-          internalV.push({h:'X등급 기장 단독 편조 (자격 미반영 의심, 확인 필요)',fl:fls,p:b.cap+'/'+(b.fo||'-')});
-        else if(b.flights.length)
-          internalV.push({h:'무등급 기장 단독 편조 (확인 필요)',fl:fls,p:b.cap+'/'+(b.fo||'-')});
-      }
-      // 부기장 자리는 레그별로 확인 (일부 레그만 합류한 사람 포함)
-      var seatRuns=[];
-      (b.legs||[]).forEach(function(leg){
-        var w=foSeatIssue(b,leg,capG),last=seatRuns[seatRuns.length-1];
-        if(last&&last.h===w.h&&last.who===w.who)last.fls.push(leg.fl);
-        else seatRuns.push({h:w.h,who:w.who,fls:[leg.fl]});
-      });
-      seatRuns.forEach(function(x){if(x.h)internalV.push({h:x.h,fl:x.fls.join('/'),p:b.cap+'/'+x.who});});
-      // 지정한 공항에 지정한 등급의 기장이 편조되면 알림 (위반 아님, 기간은 rules.json capNotice)
-      CFG.capNotice.forEach(function(e){
-        if(!ovActive(e,scheduleDate))return;
-        var nf=b.flights.filter(function(f){return String(f.rt||'').split('/').indexOf(e.airport)>=0;}).map(function(f){return f.fl;}).join('/');
-        if(!nf)return;
-        (capCell.length?capCell:[b.cap]).forEach(function(n){
-          if(getGrade(n)===e.grade)sp('⚠️'+e.airport+' '+e.grade+'등급 기장 편조 (확인 필요'+(e.until?', '+e.until+'까지':'')+')',nf,getName(n)+'('+e.grade+')');
-        });
-      });
       var foN0=getName(b.fo);
       if(CFG.qa.has(capN))sp('ℹ️품질심사관',fls,capN);
       if(CFG.qa.has(foN0))sp('ℹ️품질심사관',fls,foN0);
@@ -399,9 +285,6 @@
         if(isCaptTrainee)grpFoEff='SKIP';
         var grpFls=grp.flights.map(function(f){return f.fl;}).join('/');
         var pair=b.cap+'/'+(grpFo||'-');
-        var altMsg=b.pairAlt?' - 4인 편성, 짝 확인 필요':'';
-        // FO 없이 기장 칸의 X와 둘만 타는 캡틴 훈련이면 부기장 등급 제한을 적용하지 않음
-        var isCapTraining=grpFoG==='X'&&(b.capCell||[]).indexOf(grpFo)>=0;
         if(isCaptTrainee)capTrainee.push({cap:b.cap,fo:grpFo,fl:grpFls,grade:grpFoG,d:curDom});
 
         var hasTrainee=(capG===''||capG==='X')||(grpFoG===''||grpFoG==='X')||grpExtra.some(function(e){var g=getGrade(e);return g===''||g==='X';});
@@ -428,7 +311,7 @@
             track(ccap,seen.cc,ck,{p:pair,fl:grpFls,ok:ok});
             if(!ok){
               var msg=(grpFoEff==='SKIP'||grpFoEff==='')?'C기장 관숙 편성 위반(FO A 동승 필요)':'C기장 페어링 위반';
-              violations.push({g:msg+altMsg,fl:flt.fl,p:pair});
+              violations.push({g:msg,fl:flt.fl,p:pair});
             }
             if(obsAFO&&ok)sp('✅C기장 관숙편성',grpFls,b.cap+'+'+grpFo+'+'+getName(obsAFO)+'(A)');
             [org,dst].forEach(function(ap){
@@ -439,7 +322,7 @@
           if(grpFoEff==='C'){
             var ok2=capG==='A',ck2='cf|'+pair;
             track(cfo,seen.cf,ck2,{p:pair,fl:grpFls,ok:ok2});
-            if(!ok2)violations.push({g:'C부기장 페어링 위반'+altMsg,fl:flt.fl,p:pair});
+            if(!ok2)violations.push({g:'C부기장 페어링 위반',fl:flt.fl,p:pair});
             [org,dst].forEach(function(ap){
               if(!CFG.A.has(ap)&&!CFG.B.has(ap)&&!CFG.C.has(ap))violations.push({g:'C부기장 분류외 공항 위반',fl:flt.fl,p:pair,ap:ap});
             });
@@ -452,7 +335,6 @@
               if(!cok)violations.push({g:'A공항 기장 등급 위반',fl:flt.fl,p:pair,ap:ap});
               if(!fok)violations.push({g:'A공항 부기장 등급 위반',fl:flt.fl,p:pair,ap:ap});
             }
-            if(capG!=='C'&&!CFG.A.has(ap)&&!CFG.B.has(ap)&&!CFG.C.has(ap))sp('ℹ️분류외 공항 운항 (공항 등급표 확인 필요)',grpFls,b.cap+' ('+ap+')');
             if(ap==='CXR'&&CFG.cxrBan.has(capN))internalV.push({h:'CXR 금지',fl:flt.fl,p:b.cap});
             if(ap==='DAD'&&CFG.dadBan.has(capN))internalV.push({h:'DAD 금지',fl:flt.fl,p:b.cap});
             if(CFG.hr1000Airports.has(ap)){
@@ -460,13 +342,12 @@
               else sp('🛫생지공항(1000hr↑) 정상',grpFls,b.cap+' ('+ap+')');
             }
           });
-          if(CFG.foAonly.has(capN)&&!isCapTraining){
-            if(grpFoEff!=='A')internalV.push({h:capN+' FO제한위반'+altMsg,fl:flt.fl,p:grpFo});
+          if(CFG.foAonly.has(capN)){
+            if(grpFoEff!=='A')internalV.push({h:capN+' FO제한위반',fl:flt.fl,p:grpFo});
             else{var iok='io|'+pair;if(!seen.io.has(iok)){seen.io.add(iok);intok.push({cap:b.cap,fl:grpFls,fo:grpFo,rule:'FO A only'});}}
           }
-          if(grpFo&&CFG.capABfo.has(grpFoN)&&capG==='C')internalV.push({h:grpFoN+' 기장제한위반(B 이상 기장과 편조)'+altMsg,fl:flt.fl,p:b.cap});
-          if(CFG.foABonly.has(capN)&&!isCapTraining){
-            if(!['A','B'].includes(grpFoEff))internalV.push({h:capN+' FO제한위반'+altMsg,fl:flt.fl,p:grpFo});
+          if(CFG.foABonly.has(capN)){
+            if(!['A','B'].includes(grpFoEff))internalV.push({h:capN+' FO제한위반',fl:flt.fl,p:grpFo});
             else{var iok2='io|'+pair;if(!seen.io.has(iok2)){seen.io.add(iok2);intok.push({cap:b.cap,fl:grpFls,fo:grpFo,rule:'FO A/B only'});}}
           }
         });
@@ -485,109 +366,97 @@
   }
 
   function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+  function thRow(cols){return '<tr class="th">'+cols.map(function(c){return'<td>'+c+'</td>';}).join('')+'</tr>';}
+  function row(cells){return '<tr>'+(cells.map(function(c){return'<td>'+c+'</td>';}).join(''))+'</tr>';}
   // 이름 뒤 등급 글자(A/B/C/X, LV)를 CMS 본 화면과 같은 색 배지로 표시
   function nmH(s){
     var t=String(s||''),m=t.match(/^([가-힣]{2,5})([ABCX])(LV)?(.*)$/);
     if(!m)return esc(t);
     return esc(m[1])+'<i class="gb g'+m[2]+'">'+m[2]+'</i>'+(m[3]?'<i class="gb gL">LV</i>':'')+esc(m[4]);
   }
-  // 편명을 누르면 복사되는 버튼으로 표시 (여러 편이면 편마다 따로)
-  function flH(fl){return esc(fl).replace(/\d+F?/g,function(n){return '<button type="button" class="fc" data-c="'+n+'" title="누르면 '+n+' 복사">'+n+'</button>';});}
   function pairH(p){return String(p||'').split('/').map(nmH).join(' / ');}
   // 특이사항 그룹명: 앞쪽 이모지 제거 후 색 점으로 대체 (환경별 이모지 렌더 편차 방지)
   function lblH(g){
     var s=String(g||''),k='in';
-    if(/^(✅|🛫)/.test(s))k='ok';else if(/^🌫|확인 필요/.test(s))k='wn';
+    if(/^(✅|🛫)/.test(s))k='ok';else if(/^🌫/.test(s))k='wn';
     return '<span class="dot '+k+'"></span>'+esc(s.replace(/^[^A-Za-z0-9가-힣]+/,''));
   }
 
   var STYLE=[
-    '#_crewck,#_crewck button{font-family:"CrewckSans","Pretendard","Malgun Gothic","맑은 고딕","Apple SD Gothic Neo",sans-serif}',
-    '#_crewck,#_crewck *{box-sizing:border-box}',
-    '#_crewck{--z:1;position:fixed;top:12px;right:12px;width:560px;max-width:calc(100vw - 24px);height:calc(100vh - 24px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cdd2da transparent;z-index:2147483647;padding:0 20px 16px;border-radius:20px;background:#fff;color:#16191f;font-size:calc(13.5px*var(--z));line-height:1.45;letter-spacing:-.01em;text-align:left;box-shadow:0 0 0 1px rgba(22,25,31,.06),0 24px 64px -12px rgba(22,25,31,.32);transition:transform 280ms cubic-bezier(.22,.8,.24,1);animation:_ckin 320ms cubic-bezier(.22,.8,.24,1)}',
-    '@keyframes _ckin{from{transform:translateX(48px);opacity:0}}',
-    '#_crewck.fd{transform:translateX(calc(100% - 28px));overflow:hidden}',
-    '#_crewck svg{display:block;flex:none;width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}',
-    '#_crewck button{height:auto;min-width:0;min-height:0;margin:0;border:0;box-shadow:none;letter-spacing:inherit;line-height:1.4;text-shadow:none;cursor:pointer}',
-    '#_crewck .hdl{display:none;position:absolute;z-index:4;left:0;top:0;width:40px;height:100%;padding:0 0 0 5px;border-radius:0;background:#fff;color:#16191f;font-size:18px;text-align:left}',
+    '#_crewck,#_crewck button{font-family:"Pretendard","Malgun Gothic","맑은 고딕","Apple SD Gothic Neo",sans-serif}',
+    '#_crewck *{box-sizing:border-box}',
+    '#_crewck{position:fixed;top:0;right:0;width:540px;max-width:100vw;height:100vh;overflow-y:auto;z-index:2147483647;padding:18px;background:#f4f5f8;color:#1a1f2b;font-size:13.5px;line-height:1.5;box-shadow:-8px 0 28px rgba(15,23,42,.25);transition:transform 220ms ease-out}',
+    '#_crewck.fd{transform:translateX(calc(100% - 34px));overflow:hidden}',
+    '#_crewck .hdl{display:none;position:absolute;left:0;top:0;width:34px;height:52px;border:0;border-radius:0 0 10px 0;background:#E4002B;color:#fff;font-size:16px;font-weight:800;cursor:pointer}',
     '#_crewck.fd .hdl{display:block}',
-    '#_crewck .hd{position:sticky;top:0;z-index:3;display:flex;justify-content:space-between;align-items:center;margin:0 -20px;padding:16px 16px 10px 20px;background:rgba(255,255,255,.94);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}',
-    '#_crewck .ttl{display:flex;align-items:center;gap:9px;font-size:calc(20px*var(--z));font-weight:700;line-height:1.3;letter-spacing:-.025em}',
-    '#_crewck .ttl svg{width:22px;height:22px;fill:#E4002B;stroke:none}',
-    '#_crewck .dt{color:#69717f;font-size:calc(13px*var(--z));font-weight:400;letter-spacing:-.01em}',
-    '#_crewck .hb{display:flex;gap:2px}',
-    '#_crewck .hb button{display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border-radius:10px;background:none;color:#69717f;font-size:19px}',
-    '#_crewck .bn{margin:4px 0 10px;padding:11px 14px;border-radius:12px;background:#fff4e2;color:#7a4300;font-size:calc(13px*var(--z));font-weight:600}',
-    '#_crewck .vd{margin:4px 0 16px;padding:18px;border-radius:16px;background:#f3f4f6}',
-    '#_crewck .vd .vt{display:flex;align-items:center;gap:12px}',
-    '#_crewck .vd .ic{display:flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;border-radius:50%;background:#69717f;color:#fff;font-size:22px}',
-    '#_crewck .vd .ic svg{stroke-width:2.6}',
-    '#_crewck .vd .vh{font-size:calc(21px*var(--z));font-weight:700;line-height:1.3;letter-spacing:-.03em}',
-    '#_crewck .vd .vs{color:#525a67;font-size:calc(13px*var(--z))}',
-    '#_crewck .vd.good{background:#e8f7ee}#_crewck .vd.good .ic{background:#12854a}#_crewck .vd.good .vh{color:#0b5c32}#_crewck .vd.good .vs{color:#33694b}',
-    '#_crewck .vd.bad{background:#ffecec}#_crewck .vd.bad .ic{background:#d9152a}#_crewck .vd.bad .vh{color:#a50b1d}#_crewck .vd.bad .vs{color:#7d3a42}',
-    '#_crewck .vd.warn{background:#fff4e2}#_crewck .vd.warn .ic{background:#b85c00}#_crewck .vd.warn .vh{color:#7a4300}#_crewck .vd.warn .vs{color:#7a5a33}',
-    '#_crewck .st{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}',
-    '#_crewck .st button{display:flex;align-items:center;gap:6px;padding:7px 12px;border-radius:99px;background:#fff;color:#2b303a;font-size:calc(13px*var(--z));font-weight:500}',
-    '#_crewck .st b{color:#2b303a;font-weight:700;font-variant-numeric:tabular-nums}#_crewck .st .r b{color:#d9152a}#_crewck .st .o b{color:#b85c00}',
-    '#_crewck .tl{display:flex;align-items:center;gap:4px;margin-bottom:14px}',
-    '#_crewck .cktabs{display:flex;gap:4px;margin-right:auto}',
-    '#_crewck .cktab{padding:7px 13px;border-radius:99px;background:none;color:#69717f;font-size:calc(13.5px*var(--z));font-weight:600}',
-    '#_crewck .cktab.on{background:#16191f;color:#fff}',
-    '#_crewck .tb{padding:6px 9px;border-radius:9px;background:none;color:#525a67;font-size:calc(13px*var(--z));font-weight:500}',
-    '#_crewck .tb:disabled{color:#b9bfc9;cursor:default}',
-    '#_crewck .only{display:flex;align-items:center;gap:7px;margin-right:6px}',
-    '#_crewck .only i{position:relative;width:30px;height:18px;border-radius:99px;background:#cdd2da;transition:background-color 160ms ease}',
-    '#_crewck .only i::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform 160ms ease}',
-    '#_crewck .only.on{color:#a50b1d;font-weight:700}#_crewck .only.on i{background:#d9152a}#_crewck .only.on i::after{transform:translateX(12px)}',
-    '#_crewck .sec{margin:0 0 22px;scroll-margin-top:72px}',
-    '#_crewck .sh{display:flex;align-items:center;gap:7px;margin:0 0 8px;font-size:calc(16px*var(--z));font-weight:700;letter-spacing:-.02em}',
-    '#_crewck .sh em{color:#69717f;font-style:normal;font-weight:500;font-variant-numeric:tabular-nums}',
-    '#_crewck .sec.v .sh,#_crewck .sec.v .sh em{color:#c40f23}#_crewck .sec.i .sh,#_crewck .sec.i .sh em{color:#a35200}',
-    '#_crewck .sec.fl .sh{animation:_ckfl 1100ms ease-out}',
-    '@keyframes _ckfl{0%,40%{background:#ffe9a8;box-shadow:0 0 0 6px #ffe9a8;border-radius:4px}100%{background:rgba(255,233,168,0);box-shadow:0 0 0 6px rgba(255,233,168,0);border-radius:4px}}',
-    '#_crewck .cd{display:flex;gap:14px;margin-bottom:6px;padding:12px 14px;border-radius:12px;background:#fff5f5}',
-    '#_crewck .sec.i .cd{background:#fff8ec}',
-    '#_crewck .cd .f{flex:none;min-width:calc(46px*var(--z));max-width:34%;font-size:calc(15px*var(--z));font-weight:700;line-height:1.4}',
-    '#_crewck .cd .m{min-width:0}#_crewck .cd .h{font-weight:600}#_crewck .cd .p{margin-top:2px;color:#3a404b}',
-    '#_crewck .g{margin-bottom:16px}',
-    '#_crewck .gl{display:flex;align-items:center;gap:7px;margin-bottom:6px;color:#3a404b;font-size:calc(13px*var(--z));font-weight:600}',
-    '#_crewck .gl em{color:#69717f;font-style:normal;font-weight:500}',
-    '#_crewck .dot{flex:none;width:7px;height:7px;border-radius:50%;background:#8a93a1}#_crewck .dot.ok{background:#12854a}#_crewck .dot.wn{background:#e07a00}',
-    '#_crewck .its{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,calc(240px*var(--z))),1fr));gap:6px}',
-    '#_crewck .it{display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0;padding:8px 12px;border-radius:10px;background:#f5f6f8}',
-    '#_crewck .it.w{grid-column:1/-1}',
-    '#_crewck .it .nm{font-weight:600}#_crewck .it .fls{text-align:right}',
-    '#_crewck .chs{display:flex;flex-wrap:wrap;gap:6px}',
-    '#_crewck .chs .it{padding:5px 11px;border-radius:99px;gap:7px}#_crewck .chs .it .nm{font-weight:500}',
-    '#_crewck .fls,#_crewck .fc{color:#525a67;font-variant-numeric:tabular-nums}',
-    '#_crewck button.fc{display:inline;padding:1px 2px;border-radius:5px;background:none;font-size:inherit;font-weight:inherit;line-height:inherit;cursor:copy}',
-    '#_crewck .cd .fc{color:inherit}',
-    '#_crewck .gb{display:inline-block;min-width:calc(18px*var(--z));margin-left:4px;padding:0 5px;border-radius:6px;background:#e4e7ec;color:#454c58;font-style:normal;font-size:calc(11px*var(--z));font-weight:700;line-height:1.65;letter-spacing:0;text-align:center;vertical-align:.08em}',
-    '#_crewck .gb.gA{background:#d3f1de;color:#0d5f35}#_crewck .gb.gC{background:#ffe3bd;color:#7f3d00}#_crewck .gb.gL{background:#e8defd;color:#5a2ba6}',
-    '#_crewck details.sec{padding:0;border-radius:14px;background:#f5f6f8}',
-    '#_crewck summary{display:flex;align-items:center;gap:8px;padding:13px 16px;font-size:calc(14px*var(--z));font-weight:600;list-style:none;cursor:pointer;user-select:none}',
-    '#_crewck summary::-webkit-details-marker{display:none}',
-    '#_crewck summary .sm{color:#69717f;font-weight:400;font-size:calc(13px*var(--z))}',
-    '#_crewck summary svg{margin-left:auto;color:#69717f;font-size:18px;transition:transform 200ms ease}',
-    '#_crewck details[open]>summary svg{transform:rotate(180deg)}',
-    '#_crewck .dv{padding:0 16px 6px}',
-    '#_crewck .rw{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid #e6e8ec}',
-    '#_crewck .gl+.rw{border-top:0}',
-    '#_crewck .rw .a{flex:1;min-width:0;font-weight:500}#_crewck .rw .b{flex:none;max-width:42%;text-align:right}#_crewck .rw .c{flex:none;min-width:calc(40px*var(--z));text-align:right}',
-    '#_crewck .rt{display:block;color:#69717f;font-size:calc(12.5px*var(--z));font-weight:400}',
-    '#_crewck span.ok{color:#12854a;font-weight:600}#_crewck span.bad{color:#d9152a;font-weight:700}',
-    '#_crewck .mut{color:#69717f;font-weight:400}',
-    '#_crewck .tag{display:inline-block;margin-left:6px;padding:0 7px;border-radius:6px;background:#ffe3bd;color:#7f3d00;font-size:calc(11.5px*var(--z));font-weight:600;line-height:1.65}',
-    '#_crewck .none{padding:28px 0;color:#69717f;text-align:center}',
-    '#_crewck .xls{display:flex;align-items:center;gap:7px;margin-left:auto;padding:9px 14px;border-radius:10px;background:#16191f;color:#fff;font-size:calc(13px*var(--z));font-weight:600}#_crewck .xls svg{font-size:16px}',
-    '#_crewck .ft{display:flex;justify-content:space-between;flex-wrap:wrap;gap:2px 12px;padding-top:12px;border-top:1px solid #eceef1;color:#69717f;font-size:calc(12px*var(--z))}#_crewck .ft b{font-weight:600}',
-    '#_crewck .toast{position:sticky;bottom:4px;z-index:3;width:fit-content;margin:0 auto;padding:9px 16px;border-radius:99px;background:#16191f;color:#fff;font-size:calc(13px*var(--z));font-weight:600}#_crewck .toast:empty{display:none}',
-    '@media (hover:hover) and (pointer:fine){#_crewck .hb button:hover,#_crewck .cktab:not(.on):hover,#_crewck .tb:not(:disabled):hover{background:#f0f2f5;color:#16191f}#_crewck .st button:hover{background:#fbfbfc;box-shadow:0 1px 4px rgba(22,25,31,.14)}#_crewck button.fc:hover{background:#dde1e8;color:#16191f}#_crewck .xls:hover{background:#333946}}',
-    '#_crewck button:focus-visible,#_crewck summary:focus-visible{outline:2px solid #2563eb;outline-offset:1px}',
-    '@media (prefers-reduced-motion:reduce){#_crewck,#_crewck *,#_crewck *::after{transition:none!important;animation:none!important}}',
-    '#_crewck .vt>.st{margin:0 0 0 auto}'
+    '#_crewck .hd .hb{display:flex;gap:2px}',
+    '#_crewck .hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}',
+    '#_crewck .hd .ttl{font-weight:800;font-size:18px;color:#1a1f2b}',
+    '#_crewck .hd .ttl .lg{color:#E4002B}',
+    '#_crewck .hd .dt{color:#5b6475;font-size:12.5px;margin-top:1px}',
+    '#_crewck .hd .x,#_crewck .hd .fold{background:none;border:0;color:#5b6475;font-size:20px;cursor:pointer;padding:4px 8px;border-radius:6px}',
+    '#_crewck .bn{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 11px;margin-bottom:6px;border-radius:8px;font-size:12.5px;background:#fff;border:1px solid #e3e6ec;color:#3b4354}',
+    '#_crewck .ft{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px;padding-top:10px;border-top:1px solid #e3e6ec;color:#5b6475;font-size:12px}',
+    '#_crewck .ft b{font-weight:700}',
+    '#_crewck .bn.warn{background:#fff4e0;border-color:#f3c985;border-left:4px solid #d97706;color:#7a4300;font-weight:700;margin-bottom:10px}',
+    '#_crewck .cktabs{display:flex;align-items:stretch;gap:4px;padding:4px;height:auto;min-height:0;background:#e6e9ef;border-radius:10px;margin:12px 0}',
+    '#_crewck .cktab{flex:1;height:auto;min-height:0;margin:0;border:0;background:transparent;color:#4a5365;padding:8px;border-radius:7px;font-size:13px;font-weight:700;line-height:1.4;cursor:pointer}',
+    '#_crewck .cktab.on{background:#fff;color:#1a1f2b;box-shadow:0 1px 3px rgba(15,23,42,.18)}',
+    '#_crewck .st{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}',
+    '#_crewck .st>div{flex:1;min-width:90px;background:#fff;border:1px solid #e3e6ec;border-radius:10px;padding:10px 6px;text-align:center}',
+    '#_crewck .st b{display:block;font-size:24px;font-weight:800;line-height:1.2;color:#1a1f2b}',
+    '#_crewck .st small{font-size:12px;color:#5b6475}',
+    '#_crewck .st>div.bad{background:#fdecee;border-color:#f5b5bc}#_crewck .st>div.bad b{color:#c0182b}',
+    '#_crewck .st>div.warn{background:#fff4e0;border-color:#f3c985}#_crewck .st>div.warn b{color:#b45309}',
+    '#_crewck .st b.bl{color:#15803d}',
+    '#_crewck .sec{background:#fff;border:1px solid #e3e6ec;border-left-width:5px;border-radius:10px;padding:12px 14px;margin-bottom:12px;font-size:13.5px}',
+    '#_crewck .sec h4,#_crewck .sec summary{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-weight:800;font-size:15px}',
+    '#_crewck .sec summary{cursor:pointer;user-select:none;list-style:none}',
+    '#_crewck .sec summary::-webkit-details-marker{display:none}',
+    '#_crewck .sec h4::before,#_crewck .sec summary::before{flex:none;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;font-size:12px;font-weight:800;line-height:1;color:#fff;background:#64748b}',
+    '#_crewck .sec.v h4::before{content:"!";background:#d92d3a}#_crewck .sec.i h4::before{content:"!";background:#d97706}',
+    '#_crewck .sec.ok h4::before{content:"\\2713";background:#16a34a}#_crewck .sec.trn h4::before{content:"\\D6C8";font-size:10px}',
+    '#_crewck .sec.info h4::before{content:"\\2261"}#_crewck .sec.note h4::before{content:"i"}',
+    '#_crewck .sec summary::before{content:"\\25B8";width:22px;height:22px;font-size:15px;background:#e6e9ef;color:#334155;transition:transform 160ms ease-out}',
+    '#_crewck details[open]>summary::before{transform:rotate(90deg)}',
+    '#_crewck .sec h4 .cnt{margin-left:auto;padding:1px 9px;border-radius:10px;background:#eef0f4;color:#334155;font-size:12px;font-weight:700}',
+    '#_crewck .gb{display:inline-block;min-width:15px;margin-left:3px;padding:0 3px;border-radius:3px;font-style:normal;font-size:10.5px;font-weight:700;line-height:15px;text-align:center;vertical-align:1px;color:#fff;background:#94a3b8}',
+    '#_crewck .gb.gA{background:#16a34a}#_crewck .gb.gB{background:#6b7280}#_crewck .gb.gC{background:#f59e0b}#_crewck .gb.gL{background:#7c3aed}',
+    '#_crewck .dot{display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:#3b82f6}',
+    '#_crewck .dot.ok{background:#16a34a}#_crewck .dot.wn{background:#d97706}',
+    '#_crewck .sec .sp tr:not(.th) td:first-child{width:104px;font-weight:500;color:#5b6475}',
+    '#_crewck .sec .sp tr:not(.th) td:last-child{font-weight:700}',
+    '#_crewck .sec.v{border-left-color:#d92d3a}#_crewck .sec.v h4,#_crewck .sec.v summary{color:#b3001b}',
+    '#_crewck .sec.i{border-left-color:#d97706}#_crewck .sec.i h4,#_crewck .sec.i summary{color:#8a4b00}',
+    '#_crewck .sec.ok{border-left-color:#16a34a}#_crewck .sec.ok h4,#_crewck .sec.ok summary{color:#166534}',
+    '#_crewck .sec.trn,#_crewck .sec.info,#_crewck .sec.note{border-left-color:#64748b}',
+    '#_crewck .sec.trn h4,#_crewck .sec.trn summary,#_crewck .sec.info h4,#_crewck .sec.info summary,#_crewck .sec.note h4,#_crewck .sec.note summary{color:#334155}',
+    '#_crewck .sec table{width:100%;border-collapse:collapse}',
+    '#_crewck .sec td{padding:7px 8px;border-bottom:1px solid #e3e6ec;color:#1a1f2b;vertical-align:top}',
+    '#_crewck .sec tr:last-child td{border-bottom:0}',
+    '#_crewck .sec tr:nth-child(even) td{background:#f7f8fb}',
+    '#_crewck .sec td:first-child{font-weight:600;font-variant-numeric:tabular-nums}',
+    '#_crewck .sec tr.th td{color:#5b6475;font-size:12px;font-weight:700;background:#eef0f4;border-bottom:1px solid #d5d9e2}',
+    '@media (hover:hover) and (pointer:fine){#_crewck .sec tr:hover td{background:#eef2f9}#_crewck .cktab:hover{color:#1a1f2b}#_crewck .xls:hover{background:#166534}#_crewck .hd .x:hover,#_crewck .hd .fold:hover{background:#e6e9ef;color:#1a1f2b}}',
+    '#_crewck .mut{color:#5b6475;font-weight:400}',
+    '#_crewck .tag{display:inline-block;margin-left:4px;padding:0 6px;border-radius:8px;background:#fff4e0;color:#8a4b00;font-size:11.5px;font-weight:700}',
+    '#_crewck span.ok{color:#15803d;font-weight:700}',
+    '#_crewck span.bad{color:#c0182b;font-weight:700}',
+    '#_crewck .lbl{display:inline-block;margin:10px 0 4px;padding:2px 10px;border-radius:10px;background:#e6e9ef;color:#1a1f2b;font-weight:700;font-size:12.5px}',
+    '#_crewck .none{color:#15803d;text-align:center;padding:30px;font-size:16px;font-weight:700}',
+    '#_crewck .cktab,#_crewck .xls,#_crewck .hd .x,#_crewck .hd .fold{transition:background-color 120ms ease,color 120ms ease,transform 160ms ease-out}',
+    '#_crewck .cktab:active,#_crewck .xls:active,#_crewck .hd .x:active,#_crewck .hd .fold:active{transform:scale(.97)}',
+    '#_crewck .xls{width:100%;margin-bottom:10px;padding:9px;border-radius:8px;border:1px solid #15803d;background:#15803d;color:#fff;font-weight:700;font-size:13px;cursor:pointer}',
+    '#_crewck .xls:hover{background:#166534;border-color:#166534}'
   ].join('');
+
+  function tabBar(mode){
+    var h='<div class="cktabs" role="tablist">';
+    [['all','전체 점검'],['dom','국내선 편조']].forEach(function(t){
+      h+='<button class="cktab'+(mode===t[0]?' on':'')+'" role="tab" aria-selected="'+(mode===t[0])+'" data-m="'+t[0]+'">'+t[1]+'</button>';
+    });
+    return h+'</div>';
+  }
 
   function downloadDomExcel(L, dateLabel){
     var nMix=L.filter(function(x){return x.mix;}).length;
@@ -631,194 +500,99 @@
     setTimeout(function(){URL.revokeObjectURL(url);},1000);
   }
 
-  // 화면 아이콘 (환경별 글꼴 차이가 없도록 SVG 사용)
-  function ico(k){
-    var P={
-      plane:'<path d="M21 15.6v-1.9l-7.6-4.8V3.8a1.4 1.4 0 0 0-2.8 0v5.1L3 13.7v1.9l7.6-2.4v4.9l-2.1 1.6v1.5l3.5-1 3.5 1v-1.5l-2.1-1.6v-4.9z"/>',
-      ok:'<path d="M5.5 12.5l4.3 4.3 8.7-9.3"/>',
-      al:'<path d="M12 6.5v7M12 17.6v.1"/>',
-      x:'<path d="M6 6l12 12M18 6L6 18"/>',
-      fold:'<path d="M6 6l6 6-6 6M13 6l6 6-6 6"/>',
-      open:'<path d="M15 6l-6 6 6 6"/>',
-      down:'<path d="M6 9.5l6 6 6-6"/>',
-      xls:'<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>'
-    };
-    return '<svg viewBox="0 0 24 24" aria-hidden="true">'+P[k]+'</svg>';
-  }
-
-  // 탭, 위반만 보기, 글자 크기
-  function toolBar(mode){
-    var i=ZOOMS.indexOf(zoom),h='<div class="tl"><div class="cktabs" role="tablist">';
-    [['all','전체'],['dom','국내선']].forEach(function(t){
-      h+='<button type="button" class="cktab'+(mode===t[0]?' on':'')+'" role="tab" aria-selected="'+(mode===t[0])+'" data-m="'+t[0]+'">'+t[1]+'</button>';
-    });
-    h+='</div>';
-    if(mode==='all')h+='<button type="button" class="tb only'+(onlyV?' on':'')+'" role="switch" aria-checked="'+onlyV+'">위반만 보기<i></i></button>';
-    return h+'<button type="button" class="tb zm" data-z="-1" aria-label="글자 작게" title="글자 작게"'+(i<=0?' disabled':'')+'>가−</button>'
-      +'<button type="button" class="tb zm" data-z="1" aria-label="글자 크게" title="글자 크게"'+(i>=ZOOMS.length-1?' disabled':'')+'>가+</button></div>';
-  }
-  // 점검 결론
-  function verdict(tone,icon,title,sub,extra){
-    return '<div class="vd '+tone+'"><div class="vt"><span class="ic">'+ico(icon)+'</span><div role="status"><div class="vh">'+title+'</div><div class="vs">'+sub+'</div></div>'+(extra&&extra.side||'')+'</div>'+(extra&&extra.below||'')+'</div>';
-  }
-  // 누르면 해당 목록으로 이동
-  function goBtn(n,label,cls,go){return n?'<button type="button" class="'+cls+'" data-go="'+go+'" title="'+label+' 목록으로 이동">'+label+' <b>'+n+'</b></button>':'';}
-  function secH(t,n){return '<div class="sh">'+t+' <em>'+n+'</em></div>';}
-  function card(fl,msg,who){return '<div class="cd"><div class="f">'+flH(fl)+'</div><div class="m"><div class="h">'+msg+'</div><div class="p">'+who+'</div></div></div>';}
-  function line(a,fl,c){return '<div class="rw"><div class="a">'+a+'</div><div class="b fls">'+flH(fl)+'</div>'+(c?'<div class="c">'+c+'</div>':'')+'</div>';}
-  function okH(ok){return ok?'<span class="ok">정상</span>':'<span class="bad">위반</span>';}
-
   function renderDom(r){
-    var L=r.domList,nMix=L.filter(function(x){return x.mix;}).length;
-    var h=verdict('','plane','국내선 '+L.length+'건','순수 국내 '+(L.length-nMix)+'건, 국제 혼합 '+nMix+'건',
-      {side:L.length?'<button type="button" id="_domXlsBtn" class="xls">'+ico('xls')+'엑셀 다운로드</button>':''})+toolBar('dom');
-    if(!L.length)return h+'<div class="none">국내선 편조가 없습니다</div>';
-    h+='<div class="sec info">';
+    var L=r.domList,h=tabBar('dom');
+    var nMix=L.filter(function(x){return x.mix;}).length;
+    h+='<div class="st">';
+    h+='<div><b>'+L.length+'</b><small>국내선 편조</small></div>';
+    h+='<div><b>'+(L.length-nMix)+'</b><small>순수 국내</small></div>';
+    h+='<div><b>'+nMix+'</b><small>국제 혼합</small></div>';
+    h+='</div>';
+    if(!L.length){h+='<div class="none">국내선 편조 없음</div>';return h;}
+    h+='<button id="_domXlsBtn" class="xls">⬇ 엑셀로 다운로드</button>';
+    h+='<div class="sec info"><h4>국내선 운항 편조<span class="cnt">'+L.length+'건</span></h4><table><tbody>';
+    h+='<tr class="th"><td>기장 / 부기장</td><td>편명</td><td>노선</td></tr>';
     L.forEach(function(x){
-      h+=line(nmH(x.cap)+' / '+nmH(x.fo)+(x.extra?' <span class="mut">+'+esc(x.extra)+'</span>':'')+(x.mix?'<span class="tag">국제혼합</span>':'')+'<span class="rt">'+esc(x.rt)+'</span>',x.fl);
+      var crew=nmH(x.cap)+' / '+nmH(x.fo)+(x.extra?' <span class="mut">+'+esc(x.extra)+'</span>':'');
+      var tag=x.mix?' <span class="tag">국제혼합</span>':'';
+      h+=row([crew+tag,esc(x.fl),'<span class="mut">'+esc(x.rt)+'</span>']);
     });
-    return h+'</div>';
-  }
-
-  // 특이사항 한 건: 이름(등급 배지)과 편명
-  function spNm(t){
-    var m=t.match(/^([가-힣]{2,5}) ?\(([ABCX])(LV)?\)$/);
-    return nmH(m?m[1]+m[2]+(m[3]||''):t);
-  }
-  function spItem(x){
-    var t=String(x.c||''),names=/^[가-힣A-Z,+() ]+$/.test(t);
-    var h=names?t.split('+').map(function(a){return a.split(',').map(spNm).join(', ');}).join(' + '):esc(t);
-    return '<div class="it'+(t.length>14?' w':'')+'"><span class="nm">'+h+'</span><span class="fls">'+flH(x.fl)+'</span></div>';
+    h+='</tbody></table></div>';
+    return h;
   }
 
   function render(r,mode){
     if(mode==='dom')return renderDom(r);
-    var vc=r.violations.length,ic=r.internalV.length,sc=r.specials.length,h='';
-    var tot='<span'+(r.ferry?' title="페리편: '+esc(r.ferryList.join(', '))+'"':'')+'>총 '+r.total+'편'+(r.ferry?' (페리 '+r.ferry+'편 포함)':'')+'</span>';
-    var go='<div class="st">'+goBtn(vc,'규정위반','r','v')+goBtn(ic,'내부위반','o','i')+goBtn(sc,'특이사항','','note')+'</div>';
-    if(!vc&&!ic&&!sc)go='';
-    // 읽은 편이 없으면 이상 없음으로 표시하지 않음
-    if(!r.total)h+=verdict('warn','al','점검하지 못했습니다','편명을 읽지 못했습니다. 스케줄 화면을 확인해주세요.',{below:go});
-    else if(vc||ic)h+=verdict(vc?'bad':'warn','al','위반 '+(vc+ic)+'건',tot,{below:go});
-    else h+=verdict('good','ok','이상 없음',tot+', 규정위반·내부위반 0건'+(spMissing?'<br>세이프티는 '+spMonthLabel+' 명단으로 판정':''),{side:go});
-    h+=toolBar('all');
+    var vc=r.violations.length,ic=r.internalV.length,h=tabBar('all');
+    h+='<div class="st">';
+    h+='<div'+(r.ferry?' title="페리편: '+esc(r.ferryList.join(', '))+'"':'')+'><b>'+r.total+'</b><small>총편수'+(r.ferry?'<br>(페리 '+r.ferry+'편 포함)':'')+'</small></div>';
+    h+='<div class="'+(vc?'bad':'')+'"><b class="'+(vc?'':'bl')+'">'+vc+'</b><small>규정위반</small></div>';
+    h+='<div class="'+(ic?'warn':'')+'"><b class="'+(ic?'':'bl')+'">'+ic+'</b><small>내부위반</small></div>';
+    h+='<div class="'+(r.specials.length?'warn':'')+'"><b>'+r.specials.length+'</b><small>특이사항</small></div>';
+    h+='</div>';
     if(vc){
-      h+='<div class="sec v">'+secH('규정위반',vc);
-      r.violations.forEach(function(v){h+=card(v.fl,esc(v.g)+(v.ap?' ('+v.ap+')':''),pairH(v.p));});
-      h+='</div>';
+      h+='<div class="sec v"><h4>규정 위반<span class="cnt">'+vc+'건</span></h4><table><tbody>'+thRow(['편명','위반 내용','대상']);
+      r.violations.forEach(function(v){h+=row(['['+esc(v.fl)+']',esc(v.g)+(v.ap?' ('+v.ap+')':''),pairH(v.p)]);});
+      h+='</tbody></table></div>';
     }
     if(ic){
-      h+='<div class="sec i">'+secH('내부위반',ic);
-      r.internalV.forEach(function(v){h+=card(v.fl,esc(v.h),pairH(v.p));});
-      h+='</div>';
+      h+='<div class="sec i"><h4>내부 위반<span class="cnt">'+ic+'건</span></h4><table><tbody>'+thRow(['편명','내용','대상']);
+      r.internalV.forEach(function(v){h+=row(['['+esc(v.fl)+']',esc(v.h),pairH(v.p)]);});
+      h+='</tbody></table></div>';
     }
-    if(onlyV){if(!vc&&!ic&&r.total)h+='<div class="none">표시할 위반이 없습니다</div>';return h;}
-    if(sc){
-      h+='<div class="sec note">'+secH('특이사항',sc);
+    if(r.intok.length){
+      h+='<div class="sec ok"><h4>내부 제한 정상 페어링<span class="cnt">'+r.intok.length+'건</span></h4><table><tbody>'+thRow(['기장 (규칙)','편명','부기장']);
+      r.intok.forEach(function(x){h+=row([nmH(x.cap)+' ('+esc(x.rule)+')',esc(x.fl),nmH(x.fo)]);});
+      h+='</tbody></table></div>';
+    }
+    if(r.capTrainee.length){
+      h+='<div class="sec trn"><h4>기장훈련생 페어링 (등급체크 제외)<span class="cnt">'+r.capTrainee.length+'건</span></h4><table><tbody>'+thRow(['기장 / 부기장 (등급)','편명']);
+      r.capTrainee.forEach(function(x){h+=row([nmH(x.cap)+' / '+nmH(x.fo)+' <span class="mut">('+esc(x.grade)+')</span>',esc(x.fl)]);});
+      h+='</tbody></table></div>';
+    }
+    if(r.ccap.length||r.cfo.length||r.aap.length){
+      var gpV=r.ccap.filter(function(x){return!x.ok;}).length+r.cfo.filter(function(x){return!x.ok;}).length+r.aap.filter(function(x){return!x.ok;}).length;
+      var cntParts=[];
+      if(r.ccap.length)cntParts.push('C기장 '+r.ccap.length);
+      if(r.cfo.length)cntParts.push('C부기장 '+r.cfo.length);
+      if(r.aap.length)cntParts.push('A공항 '+r.aap.length);
+      h+='<details class="sec info"'+(gpV?' open':'')+'><summary>등급별 편조 ('+cntParts.join(' / ')+')'+(gpV?' <span class="bad">⚠위반 '+gpV+'</span>':'')+'</summary>';
+      if(r.ccap.length){h+='<div class="lbl">C기장</div><table><tbody>'+thRow(['대상','편명','결과']);r.ccap.forEach(function(x){h+=row([pairH(x.p),esc(x.fl),x.ok?'<span class="ok">✓정상</span>':'<span class="bad">✗위반</span>']);});h+='</tbody></table>';}
+      if(r.cfo.length){h+='<div class="lbl">C부기장</div><table><tbody>'+thRow(['대상','편명','결과']);r.cfo.forEach(function(x){h+=row([pairH(x.p),esc(x.fl),x.ok?'<span class="ok">✓정상</span>':'<span class="bad">✗위반</span>']);});h+='</tbody></table>';}
+      if(r.aap.length){h+='<div class="lbl">A공항</div><table><tbody>'+thRow(['대상','편명','공항','결과']);r.aap.forEach(function(x){h+=row([pairH(x.p),esc(x.fl),esc(x.ap),x.ok?'<span class="ok">✓</span>':'<span class="bad">✗</span>']);});h+='</tbody></table>';}
+      h+='</details>';
+    }
+    if(r.specials.length){
+      h+='<div class="sec note"><h4>특이사항<span class="cnt">'+r.specials.length+'건</span></h4>';
       var sgGroups={},sgOrder=[];
       r.specials.forEach(function(x){
         if(!sgGroups[x.g]){sgGroups[x.g]=[];sgOrder.push(x.g);}
         sgGroups[x.g].push(x);
       });
-      // 확인이 필요한 항목을 먼저, 교관·심사관은 마지막에 작게 표시
-      var rank=function(g){return /^⚠/.test(g)?-1:/확인/.test(g)?0:/교관|심사관/.test(g)?2:1;};
-      [-1,0,1,2].forEach(function(k){
-        sgOrder.filter(function(g){return rank(g)===k;}).forEach(function(g){
-          h+='<div class="g"><div class="gl">'+lblH(g)+' <em>'+sgGroups[g].length+'</em></div><div class="'+(k===2?'chs':'its')+'">'+sgGroups[g].map(spItem).join('')+'</div></div>';
-        });
+      sgOrder.forEach(function(g){
+        h+='<div class="lbl">'+lblH(g)+' ('+sgGroups[g].length+')</div><table class="sp"><tbody>'+thRow(['편명','내용']);
+        sgGroups[g].forEach(function(x){h+=row([esc(x.fl),esc(x.c)]);});
+        h+='</tbody></table>';
       });
       h+='</div>';
     }
-    if(r.intok.length){
-      h+='<div class="sec ok">'+secH('내부 제한 정상 페어링',r.intok.length);
-      r.intok.forEach(function(x){h+=line(nmH(x.cap)+' <span class="mut">('+esc(x.rule)+')</span> / '+nmH(x.fo),x.fl);});
-      h+='</div>';
-    }
-    if(r.capTrainee.length){
-      h+='<div class="sec trn">'+secH('기장훈련생 페어링 (등급체크 제외)',r.capTrainee.length);
-      r.capTrainee.forEach(function(x){h+=line(nmH(x.cap)+' / '+nmH(x.fo)+' <span class="mut">('+esc(x.grade)+')</span>',x.fl);});
-      h+='</div>';
-    }
-    if(r.ccap.length||r.cfo.length||r.aap.length){
-      var bad=function(a){return a.filter(function(x){return!x.ok;}).length;};
-      var gpV=bad(r.ccap)+bad(r.cfo)+bad(r.aap),parts=[];
-      if(r.ccap.length)parts.push('C기장 '+r.ccap.length);
-      if(r.cfo.length)parts.push('C부기장 '+r.cfo.length);
-      if(r.aap.length)parts.push('A공항 '+r.aap.length);
-      h+='<details class="sec info"'+(gpV?' open':'')+'><summary>등급별 편조 <span class="sm">'+parts.join(', ')+'</span>'+(gpV?'<span class="bad">위반 '+gpV+'</span>':'')+ico('down')+'</summary><div class="dv">';
-      [['C기장',r.ccap],['C부기장',r.cfo],['A공항',r.aap]].forEach(function(t){
-        if(!t[1].length)return;
-        h+='<div class="g"><div class="gl">'+t[0]+' <em>'+t[1].length+'</em></div>';
-        t[1].forEach(function(x){h+=line(pairH(x.p)+(x.ap?' <span class="mut">'+esc(x.ap)+'</span>':''),x.fl,okH(x.ok));});
-        h+='</div>';
-      });
-      h+='</div></details>';
-    }
+    if(!vc&&!ic&&!r.specials.length)h+='<div class="none">✅ 이상 없음</div>';
     return h;
   }
 
   var result=check(parse(raw));
   var panel=document.createElement('div');
   panel.id='_crewck';
-  // 제목 줄 날짜: 2026년 12월 28일 (월)
-  var dp=scheduleDate.split('-'),wd='일월화수목금토'.charAt(new Date(scheduleDate+'T00:00:00Z').getUTCDay());
-  var dateH=dp[0]+'년 '+Number(dp[1])+'월 '+Number(dp[2])+'일 ('+wd+')'+(dm?'':' 날짜 미선택, 오늘 기준');
-  var HEAD='<div class="hd"><div class="ttl">'+ico('plane')+'편조 점검 <span class="dt">'+dateH+'</span></div>'
-    +'<div class="hb"><button type="button" class="fold" aria-label="패널 접기" title="오른쪽으로 접기">'+ico('fold')+'</button><button type="button" class="x" aria-label="닫기" title="닫기 (Esc)" onclick="document.getElementById(\'_crewck\').remove()">'+ico('x')+'</button></div></div>'
-    +'<button type="button" class="hdl" aria-label="패널 펼치기" title="펼치기">'+ico('open')+'</button>'
-    +(spMissing?'<div class="bn">'+ym.replace("-",".")+' 세이프티 명단이 아직 없어 '+spMonthLabel+' 명단으로 판정 중입니다. rules.json 확인 필요</div>':'');
-  var FOOT='<div class="ft"><span>세이프티(FO) 명단 기준 <b>'+spMonthLabel+'</b></span><span>최신본 자동 로드 (GitHub) · <b>'+VERSION+' · '+UPDATED+'</b></span></div><div class="toast" role="status"></div>';
+  var HEAD='<style>'+STYLE+'</style>'+'<div class="hd"><div><div class="ttl"><span class="lg">✈</span> 편조 점검</div><div class="dt">'+date+'</div></div>'+'<div class="hb"><button class="fold" aria-label="패널 접기" title="오른쪽으로 접기">»</button><button class="x" aria-label="닫기" onclick="document.getElementById(\'_crewck\').remove()">✕</button></div></div>'
+    +'<button class="hdl" aria-label="패널 펼치기" title="펼치기">«</button>'
+    +(spMissing?'<div class="bn warn">⚠️ '+ym.replace("-",".")+' 세이프티 명단이 아직 없어 '+spMonthLabel+' 명단으로 판정 중입니다. rules.json 확인 필요</div>':'');
+  var FOOT='<div class="ft"><span>세이프티(FO) 명단 기준 <b>'+spMonthLabel+'</b></span><span>최신본 자동 로드 (GitHub) · <b>'+VERSION+' · '+UPDATED+'</b></span></div>';
   panel.setAttribute('role','dialog');
   panel.setAttribute('aria-label','편조 점검');
 
-  // 스타일은 한 번만 넣고, 다시 그릴 때는 내용만 바꿈
-  var css=document.createElement('style'),body=document.createElement('div');
-  css.textContent=STYLE;
-  panel.appendChild(css);panel.appendChild(body);
-  // 화면 글꼴 (없거나 막혀 있으면 PC 글꼴로 표시)
-  if(window.FontFace&&!window._crewckFont){
-    window._crewckFont=true;
-    new FontFace('CrewckSans','url("https://raw.githubusercontent.com/vipywk-lab/Crew-checker/main/crew_font.woff2")',{weight:'45 920',display:'swap'})
-      .load().then(function(f){document.fonts.add(f);},function(){});
-  }
-
-  var mode='all',onlyV=false;
-  // 글자 크기는 이 브라우저에만 저장 (저장이 막혀 있으면 기본 크기로 표시)
-  var ZOOMS=[0.9,1,1.12,1.25,1.4],zoom=1;
-  try{var zs=parseFloat(localStorage.getItem('_crewck_zoom'));if(ZOOMS.indexOf(zs)>=0)zoom=zs;}catch(e){}
-  var toastTimer=null;
-  function toast(msg){
-    var t=panel.querySelector('.toast');
-    if(!t)return;
-    t.textContent=msg;
-    clearTimeout(toastTimer);
-    toastTimer=setTimeout(function(){t.textContent='';},1600);
-  }
-  // http 화면에서는 navigator.clipboard를 쓸 수 없어 예전 방식으로 복사
-  function copyOld(txt){
-    var act=document.activeElement,a=document.createElement('textarea'),ok=false;
-    a.value=txt;a.setAttribute('readonly','');a.style.cssText='position:fixed;top:0;left:0;opacity:0';
-    document.body.appendChild(a);a.select();
-    try{ok=document.execCommand('copy');}catch(e){}
-    document.body.removeChild(a);
-    if(act&&act.focus)act.focus({preventScroll:true});
-    return ok;
-  }
-  function copyFl(txt){
-    function done(ok){toast(ok?txt+' 복사됨':'복사하지 못했습니다. 편명을 직접 선택해 복사해주세요.');}
-    if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(txt).then(function(){done(true);},function(){done(copyOld(txt));});
-    else done(copyOld(txt));
-  }
-  function goSec(k){
-    if(k==='note'&&onlyV){onlyV=false;draw();}
-    var el=panel.querySelector('.sec.'+k);
-    if(!el)return;
-    el.scrollIntoView({block:'start'});
-    el.classList.remove('fl');void el.offsetWidth;el.classList.add('fl');
-  }
+  var mode='all';
   function draw(){
-    panel.style.setProperty('--z',zoom);
-    body.innerHTML=HEAD+render(result,mode)+FOOT;
+    panel.innerHTML=HEAD+render(result,mode)+FOOT;
     var foldBtn=panel.querySelector('.fold'),hdlBtn=panel.querySelector('.hdl');
     if(foldBtn)foldBtn.addEventListener('click',function(){panel.scrollTop=0;panel.classList.add('fd');});
     if(hdlBtn)hdlBtn.addEventListener('click',function(){panel.classList.remove('fd');});
@@ -830,20 +604,6 @@
         panel.scrollTop=sc;
       });
     });
-    var onlyBtn=panel.querySelector('.only');
-    if(onlyBtn)onlyBtn.addEventListener('click',function(){onlyV=!onlyV;draw();panel.scrollTop=0;panel.querySelector('.only').focus({preventScroll:true});});
-    panel.querySelectorAll('.zm').forEach(function(btn){
-      btn.addEventListener('click',function(){
-        var d=btn.getAttribute('data-z'),sc=panel.scrollTop;
-        zoom=ZOOMS[Math.max(0,Math.min(ZOOMS.length-1,ZOOMS.indexOf(zoom)+Number(d)))];
-        try{localStorage.setItem('_crewck_zoom',zoom);}catch(e){}
-        draw();
-        panel.scrollTop=sc;
-        panel.querySelector('.zm[data-z="'+d+'"]').focus({preventScroll:true});
-      });
-    });
-    panel.querySelectorAll('[data-go]').forEach(function(btn){btn.addEventListener('click',function(){goSec(btn.getAttribute('data-go'));});});
-    panel.querySelectorAll('.fc').forEach(function(btn){btn.addEventListener('click',function(){copyFl(btn.getAttribute('data-c'));});});
     var xlsBtn=panel.querySelector('#_domXlsBtn');
     if(xlsBtn){
       xlsBtn.addEventListener('click',function(){
